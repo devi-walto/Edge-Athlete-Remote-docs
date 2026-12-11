@@ -23,6 +23,7 @@ Each school's routing is one Ingress file (`k8s/app/base/ingress.yaml`), the sam
 
 - ⚠️ **Read the installed chart version's `values.yaml` before changing a setting.** A misspelled setting is silently ignored. One wrong name took the practice site down for about four minutes.
 - **Only one Traefik per machine**, because it holds the ports itself. An update stops the old one before starting the new one: a few seconds offline.
+- **Port 80 only redirects to HTTPS**, for every name, and every answer on 443 carries the HSTS header (`k8s/cluster/hsts.yaml`, one day to start, a year once it's proven quiet). Both are set on the entry points, so every school gets them without its own copy. Until spec 15c (2026-12-11), schools also answered over plain HTTP, sign-in included.
 - **Two jobs nginx did aren't done here:** the wrong-password limit and "don't cache sign-in replies." Online, Django does both.
 
 **More:** {doc}`../core/remote/hosting` · {doc}`nginx`

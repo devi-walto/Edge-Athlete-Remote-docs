@@ -39,7 +39,7 @@ eactl list
 
 **A demo school** gets `--canary` so it's updated first on every deploy: `eactl new "Demo U" --canary`.
 
-**An address outside your domain** (`--address`) gets a certificate of its own, and needs its DNS record leading to the server first.
+**An address outside your domain** (`--address`) gets a certificate of its own, and needs its DNS record leading to the server first. **Not working yet:** that certificate is checked over port 80, which now only redirects to HTTPS, so the request fails until port 80 lets Let's Encrypt's check through.
 
 **Moving a school to its address under the domain** (one made before the wildcard): `eactl move "Demo U"`. It answers at both addresses until you've checked the new one, then `eactl move "Demo U" --finish` retires the old one.
 ::::
@@ -135,7 +135,7 @@ Until that's properly fixed, test a new kernel with a planned reboot, never a su
 ::::
 
 ::::{dropdown} 2. The router (home only)
-Forward **80 and 443** to the server, and nothing else. Never forward 6443, the cluster's control port.
+Forward **80 and 443** to the server, and nothing else. Port 80 only sends visitors on to HTTPS. Never forward 6443, the cluster's control port.
 
 Check first that the connection has its own public address (no CGNAT): the address the router reports must match what `curl -4 ifconfig.me` prints on the server.
 ::::
