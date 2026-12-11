@@ -45,13 +45,9 @@ The leading zero is itself a statement: **the shape may still change under you.*
 Under semantic versioning, `0.x` is explicitly the unstable phase — even a
 breaking change only moves the MINOR number while the major is zero.
 
-That is an honest description of where this project is:
-
-- the frozen-contract files can still move
-- insights and fatigue detection are stubs that return nothing
-- the ESP32 firmware is in the repository but has not been rebuilt for the internet yet
-- the broker still allows anonymous connections
-- none of the remote version ({doc}`../../journal/core/remote/index`) is built yet
+We stay on `0.x` until the minimum viable product is finished (see `1.0.0` below).
+Until then, each release adds a piece of it, and anything already built may still be
+reshaped.
 
 ## One version line, and what "compatible" means
 
@@ -72,17 +68,37 @@ So every release tag names its schema, in its message:
 Schema: migration 0022
 ```
 
-## What `1.0.0` would mean
+## What `1.0.0` means
 
-Not "it works" — it already works. `1.0.0` is a **promise of stability**, and the
-promise is the expensive part: after it, breaking anything costs a MAJOR bump and
-everyone downstream has to care.
+**`1.0.0` is the first complete minimum viable product**: the first version a school
+that is not ours can run day to day, from setting up its racks to its coaches' reports,
+with its data backed up.
 
-The reasonable trigger here is **a gym that is not ours running a full season on
-it**. Real users, on hardware we did not set up, depending on an API we are no
-longer free to reshape on a whim.
+Which specs make up the MVP is decided spec by spec, and listed in the specs index
+(`specs/README.md`). When the last of them is released, that release is `1.0.0`.
 
-Until then `0.x` is not modesty. It is the accurate label.
+It is also a **promise of stability**, and the promise is the expensive part: after it,
+breaking anything costs a MAJOR bump and every school has to care. Specs after the MVP
+add to it as `1.x` releases.
+
+While the first school tries the finished MVP, its releases are `v1.0.0-rc.1`,
+`-rc.2` and so on (pre-releases, below), and the one they settle on is tagged `v1.0.0`.
+
+## What gets a tag
+
+**Only releases.** A version tag marks a commit on `main`, the code schools actually run.
+Work on a feature branch, a pull request into `SprintBranch`, and a spec
+that is only planned never get a version number.
+
+- Starting with Spec 13, use the numbered spec for the **MINOR** and start the
+  **PATCH** at zero: Spec 13 is `v0.13.0`, Spec 14 is `v0.14.0`. Internal build
+  phases do not each get a release tag.
+- Lettered add-ons and fixes increment the **PATCH** on that spec's line: 13b is
+  `v0.13.1`; the next released add-on or fix on that line is `v0.13.2`.
+- A change that only reorganizes code, with no change anyone can see, never gets a
+  version of its own. It goes out with the next release.
+
+Earlier tags keep their original numbers.
 
 ## Pre-releases: the `-rc.N` suffix
 
@@ -113,6 +129,10 @@ pre-release.
 git tag -a v0.3.0 -m "what changed, and what is knowingly incomplete"
 git push origin v0.3.0
 ```
+
+**Pushing a tag deploys it.** `release.yml` builds that version's images and moves every
+school on the remote server to it, the demo school first, as soon as the tagged commit is
+on `main`. A tag pushed for a commit not yet on `main` waits, and deploys once it gets there.
 
 Annotated (`-a`), not lightweight, so the tag carries a message, an author and a
 date of its own.

@@ -25,7 +25,7 @@ fatiguing. The database is where all of that is remembered.
 > means a row remembers which row it belongs to — like a set remembering which athlete
 > did it. That's all you need to know to follow everything below.
 
-The source of truth is [`django/event_handler/models.py`](https://github.com/devi-walto/Edge-Athlete-Remote/blob/main/django/event_handler/models.py),
+The source of truth is `django/event_handler/models.py` (in the private source repository),
 which carries the full reasoning in comments. This is the readable version.
 
 ## The 30-second big picture
@@ -145,13 +145,14 @@ carries how long it runs (`duration_weeks`) and which days of the week it trains
 - `TrainingBlockExercise` — one prescription row inside a day: which movement, how many
   sets and reps, **what percent**, and the target bar-speed range.
 
-### `TrainingProgram` — the deployed instance
-The template, given to a group, placed in time. Deploying **copies** every day and every
-prescription row down into the program's own tables.
+### `TrainingProgram` — a group's own copy
+The block, copied for a group, with a planned start. Creating the program **copies** every day
+and every prescription row down into its own tables. Scheduling is a separate second step:
+only then do its `ScheduledSession` rows reach the Calendar.
 
-> **Why copy instead of point?** So the two are independent. Editing a deployed program
-> changes only that group's plan; editing the template changes only *future* deployments.
-> Neither can reach back and rewrite the other.
+> **Why copy instead of point?** So the two are independent. Editing a program changes only
+> that group's plan; editing the block changes only *future* programs. Neither can reach back
+> and rewrite the other.
 
 A program can also be built from scratch with no template behind it — the link to a block
 is optional, and a standalone one-off is a first-class path, not a shortcut. Going the
@@ -178,7 +179,7 @@ duration.
 > scheduled.
 
 Slots are also **frozen once generated** — changing the block's cadence afterwards moves
-nothing that already exists. A coach who wants a new cadence deploys again.
+nothing that already exists. A coach who wants a new cadence creates and schedules another program.
 
 ## World 4 — The training that actually happened
 
@@ -194,6 +195,13 @@ A window of time in the gym holding all the sets performed during it.
 
 A session is **shared**: several groups can be on the same one, each through its own
 participation row.
+
+A session has a **kind**. **Planned** sessions come from Calendar days, and each athlete
+gets the plans of their own Groups. **Quick** sessions (spec 15 Phase 2) are opened from
+SESSION with hand-picked athletes and nothing on the Calendar. A quick session's day is a
+copy of a day already built, in a program with no block behind it. That day goes to
+everyone on the roster, whatever their Groups. The copied day remembers the Block or
+Program day it came from. Spec 22 adds **make-up** to the same list.
 
 ### `SessionParticipation` — which group is running which day
 The join that lets many groups share one session, each pointing at its own program and the
@@ -264,8 +272,8 @@ Ending a day writes a report **and** may add new reference-max rows — two sepa
 - An **athlete** belongs to many **training groups**; a group has many athletes.
 - A **training group** is run by one or more **coaches**, and trains one or more
   **programs** over time.
-- A **block** is a template; deploying it **copies** its days and rows into a **program**.
-  Neither can edit the other afterwards.
+- A **block** is a template; creating a **program** copies its days and rows. Scheduling
+  that program is a separate step. Neither can edit the other afterwards.
 - A **program** has many days (**program workouts**), each with many prescription rows
   (**program exercises**) — and each row stores a **percent**, never pounds.
 - A **program** can be laid onto a calendar as many **scheduled sessions**, each of which
@@ -308,7 +316,7 @@ confusion:
 | `Session` | Renamed `TrainingSession` in migration `0012`, so the name says which of the four "session-ish" ideas it is. Full rename list in the P9 rename list. |
 
 *The 24 tables above are the current model. If it changes, the source of truth is
-[`django/event_handler/models.py`](https://github.com/devi-walto/Edge-Athlete-Remote/blob/main/django/event_handler/models.py) — keep this overview
+`django/event_handler/models.py` — keep this overview
 in step with it.*
 
 ::::::
@@ -452,6 +460,7 @@ An ESP32 + sensor unit on a rack. Identified by node_id; a coach links it to a p
 | Column | Type | Notes |
 |---|---|---|
 | `node_id` | text | **unique**, max 255 |
+| `name` | text | max 40 |
 | `owner` | link → | → `Athlete`, on delete: `SET_NULL`, optional, reverse: `owned_nodes` |
 | `rack_number` | whole number | optional |
 | `mount_type` | text | max 10, choices: `MOUNT_CHOICES`, default `MOUNT_BAR` |
@@ -501,6 +510,9 @@ A tablet PWA standing at a rack. Its device_id is generated in the browser on fi
 | `device_id` | text | **unique**, max 255 |
 | `rack_number` | whole number | optional |
 | `last_seen` | date + time | set on save |
+| `name` | text | max 40 |
+| `pairing_node` | link → | → `Node`, on delete: `SET_NULL`, optional, reverse: `+` |
+| `pairing_until` | date + time | optional |
 
 **Table rules**
 
@@ -584,6 +596,10 @@ The server-owned controller lease and transient presentation state for one rack.
 | `latest_mean_velocity` | decimal | optional |
 | `latest_peak_velocity` | decimal | optional |
 | `latest_color` | text | max 16 |
+| `counted_rep_count` | whole number ≥ 0 | default `0` |
+| `latest_counts` | true/false | optional |
+| `latest_count_reason` | text | max 16 |
+| `lifted_rep_count` | whole number ≥ 0 | default `0` |
 | `phase_started_at` | date + time | optional |
 | `updated_at` | date + time | set on save |
 | `owner_athlete` | link → | → `Athlete`, on delete: `SET_NULL`, optional, reverse: `owned_racks` |
@@ -661,10 +677,13 @@ A lifter. Optionally carries an NFC tag id for tap-to-identify at a rack.
 <!-- schema:Athlete:start -->
 | Column | Type | Notes |
 |---|---|---|
-| `name` | text | max 255 |
+| `first_name` | text | max 255 |
+| `last_name` | text | max 255 |
+| `nickname` | text | max 255 |
 | `nfc_tag_id` | text | **unique**, optional, max 255 |
 | `created_at` | date + time | set on create |
 | `notes` | long text | — |
+| `email` | email | — |
 | `is_simulated` | true/false | default `False` |
 | `is_active` | true/false | default `True` |
 | `user` | one-to-one → | → `settings.AUTH_USER_MODEL`, on delete: `SET_NULL`, optional, reverse: `athlete` |
@@ -785,6 +804,7 @@ The catalog entry for one movement — the single official identity that every t
 | `name` | text | **unique**, max 255 |
 | `tags` | many-to-many → | → `Tag`, reverse: `exercises` |
 | `is_stub` | true/false | default `False` |
+| `barbell` | true/false | default `False` |
 | `created_at` | date + time | set on create |
 <!-- schema:Exercise:end -->
 
@@ -972,14 +992,20 @@ One prescription row inside a block workout — the MASTER copy a program snapsh
 <!-- schema:TrainingBlockExercise:start -->
 | Column | Type | Notes |
 |---|---|---|
-| `training_block_workout` | link → | → `TrainingBlockWorkout`, on delete: `CASCADE`, reverse: `exercises` |
-| `exercise` | link → | → `Exercise`, on delete: `PROTECT`, reverse: `training_block_exercises` |
-| `position` | whole number ≥ 0 | — |
 | `sets` | whole number ≥ 0 | — |
 | `reps` | whole number ≥ 0 | — |
 | `target_percent` | decimal | — |
 | `velocity_zone_min` | decimal | optional |
 | `velocity_zone_max` | decimal | optional |
+| `count_from` | whole number ≥ 0 | optional |
+| `count_to` | whole number ≥ 0 | optional |
+| `warmup_sets` | whole number ≥ 0 | optional |
+| `warmup_reps` | whole number ≥ 0 | optional |
+| `warmup_percent` | decimal | optional |
+| `each_side` | true/false | default `False` |
+| `training_block_workout` | link → | → `TrainingBlockWorkout`, on delete: `CASCADE`, reverse: `exercises` |
+| `exercise` | link → | → `Exercise`, on delete: `PROTECT`, reverse: `training_block_exercises` |
+| `position` | whole number ≥ 0 | — |
 
 **Table rules**
 
@@ -1003,7 +1029,9 @@ than pointing at it — see `TrainingProgram` for why.
 
 ## Programs — a template placed in time
 
-A block scheduled for a real group, on real dates.
+A Training Program belongs to one Training Group. Its planned start lets the coach
+preview dates while editing the plan. Only confirming the schedule creates
+`ScheduledSession` rows; their presence tells the app the Program is scheduled.
 
 ### `TrainingProgram`
 
@@ -1059,6 +1087,8 @@ The editable copy of a TrainingBlockWorkout, living on this program instance. Ed
 | `training_program` | link → | → `TrainingProgram`, on delete: `CASCADE`, reverse: `workouts` |
 | `name` | text | max 255 |
 | `position` | whole number ≥ 0 | — |
+| `copied_from_block_workout` | link → | → `TrainingBlockWorkout`, on delete: `SET_NULL`, optional, reverse: `quick_copies` |
+| `copied_from_program_workout` | link → | → `self`, on delete: `SET_NULL`, optional, reverse: `quick_copies` |
 
 **Table rules**
 
@@ -1084,14 +1114,20 @@ The editable copy of a TrainingBlockExercise — the runtime prescription row. T
 <!-- schema:TrainingProgramExercise:start -->
 | Column | Type | Notes |
 |---|---|---|
-| `training_program_workout` | link → | → `TrainingProgramWorkout`, on delete: `CASCADE`, reverse: `exercises` |
-| `exercise` | link → | → `Exercise`, on delete: `PROTECT`, reverse: `training_program_exercises` |
-| `position` | whole number ≥ 0 | — |
 | `sets` | whole number ≥ 0 | — |
 | `reps` | whole number ≥ 0 | — |
 | `target_percent` | decimal | — |
 | `velocity_zone_min` | decimal | optional |
 | `velocity_zone_max` | decimal | optional |
+| `count_from` | whole number ≥ 0 | optional |
+| `count_to` | whole number ≥ 0 | optional |
+| `warmup_sets` | whole number ≥ 0 | optional |
+| `warmup_reps` | whole number ≥ 0 | optional |
+| `warmup_percent` | decimal | optional |
+| `each_side` | true/false | default `False` |
+| `training_program_workout` | link → | → `TrainingProgramWorkout`, on delete: `CASCADE`, reverse: `exercises` |
+| `exercise` | link → | → `Exercise`, on delete: `PROTECT`, reverse: `training_program_exercises` |
+| `position` | whole number ≥ 0 | — |
 
 **Table rules**
 
@@ -1170,6 +1206,7 @@ One planned training slot: this program's day N, on this date. WHAT THIS IS FOR,
 | `training_program` | link → | → `TrainingProgram`, on delete: `CASCADE`, reverse: `scheduled_sessions` |
 | `training_program_workout` | link → | → `TrainingProgramWorkout`, on delete: `CASCADE`, reverse: `scheduled_sessions` |
 | `date` | date | — |
+| `calendar_name` | text | max 255, default `''` |
 | `session` | link → | → `TrainingSession`, on delete: `SET_NULL`, optional, reverse: `scheduled_slots` |
 | `created_at` | date + time | set on create |
 
@@ -1220,12 +1257,14 @@ One training session in the gym — a window of time containing many sets across
 <!-- schema:TrainingSession:start -->
 | Column | Type | Notes |
 |---|---|---|
+| `kind` | text | max 16, choices: `KINDS`, default `PLANNED` |
 | `label` | text | max 255 |
 | `started_at` | date + time | optional |
 | `ended_at` | date + time | optional |
 | `athletes` | many-to-many → | → `Athlete`, reverse: `sessions` |
 | `notes` | long text | — |
 | `is_simulated` | true/false | default `False` |
+| `joined_to` | link → | → `self`, on delete: `RESTRICT`, optional, reverse: `joined_sessions` |
 <!-- schema:TrainingSession:end -->
 
 **Why it exists.** One shared timeslot when lifting happens.
@@ -1305,6 +1344,7 @@ One set an athlete performed. Created when the set starts; its summary fields (r
 | Column | Type | Notes |
 |---|---|---|
 | `session` | link → | → `TrainingSession`, on delete: `PROTECT`, reverse: `sets` |
+| `counts_for` | link → | → `TrainingSession`, on delete: `PROTECT`, reverse: `counted_sets` |
 | `athlete` | link → | → `Athlete`, on delete: `CASCADE`, reverse: `sets` |
 | `node` | link → | → `Node`, on delete: `SET_NULL`, optional, reverse: `sets` |
 | `exercise` | link → | → `Exercise`, on delete: `PROTECT`, reverse: `sets` |
@@ -1319,10 +1359,19 @@ One set an athlete performed. Created when the set starts; its summary fields (r
 | `is_coach_adjustment` | true/false | default `False` |
 | `is_makeup` | true/false | default `False` |
 | `is_simulated` | true/false | default `False` |
+| `is_warmup` | true/false | default `False` |
+| `first_side` | text | max 5, choices: `SIDE_CHOICES` |
+| `adjusted` | true/false | default `False` |
+| `rack_number` | whole number | optional |
+| `rule_planned_reps` | whole number ≥ 0 | optional |
+| `rule_count_from` | whole number ≥ 0 | optional |
+| `rule_count_to` | whole number ≥ 0 | optional |
+| `rule_each_side` | true/false | optional |
 
 **Table rules**
 
 - `ordering = ['set_number']`
+- `indexes = [models.Index(fields=['athlete'], condition=models.Q(ended_at__isnull=True), name='set_open_by_athlete_idx'), models.Index(fields=['node'], condition=models.Q(ended_at__isnull=True), name='set_open_by_node_idx'), models.Index(fields=['started_at'], name='set_started_at_idx')]`
 <!-- schema:Set:end -->
 
 **Why it exists.** One performed set — this is weight **(c)**, the load that was actually on the bar. It is written once, when the rack tablet submits the finished set in a single batch.
@@ -1369,6 +1418,8 @@ One completed rep inside a set. Written only in bulk by the set-complete endpoin
 | `peak_velocity` | decimal | — |
 | `duration_ms` | whole number | — |
 | `velocity_color` | text | max 16 |
+| `counts` | true/false | default `True` |
+| `count_reason` | text | max 16, choices: `COUNT_REASON_CHOICES` |
 
 **Table rules**
 
@@ -1538,6 +1589,71 @@ works without it, just slower.
 
 :::::
 
+### `MonthlyUsage`
+
+One month of school usage, frozen once and never rewritten (spec 13 Phase 3). A week belongs to the month containing its Monday. `month_start` is that calendar month's first day and the unique identity; the snapshot records the actual Monday-to- Sunday range, which can cross the calendar month's end. Besides the screen's weekly, group, total, sensor and rack figures, private daily totals let year summaries split exactly at August 1 and January 1 without recomputing frozen history from live sets.
+
+:::::{dropdown} Schema and decisions
+
+<!-- schema:MonthlyUsage:start -->
+| Column | Type | Notes |
+|---|---|---|
+| `month_start` | date | **unique** |
+| `schema_version` | whole number ≥ 0 | default `1` |
+| `snapshot` | JSON | — |
+| `generated_at` | date + time | set on create |
+
+**Table rules**
+
+- `ordering = ['-month_start']`
+- `constraints = [models.CheckConstraint(condition=models.Q(schema_version__gte=1), name='monthly_usage_positive_schema_version')]`
+<!-- schema:MonthlyUsage:end -->
+
+**Why it exists.** Later edits must not rewrite last month. The first read or daily job after
+the month ends writes this row once; every later read returns the same JSON.
+
+**Decisions.** A month contains the weeks whose Mondays fall in it, so its real range can cross
+the calendar month's end. Weekly averages leave out "nothing scheduled" weeks; own-login share
+is pooled across athlete-weeks. The private `_daily` slices are what let school and calendar
+years split on exact dates while still using frozen months. Online and gym-rack counts require
+`Set.rack_number`; a missing online tile is preferred to a misleading zero. Quiet sensors are
+listed as of snapshot generation because `Node.last_seen` has no history.
+
+:::::
+
+### `TrialReport`
+
+The permanent recap of one finished school trial (spec 13 Phase 3). Written on the first read or daily job after `trial_ends`, then never edited. The dates, rather than a subscription foreign key, identify it: subscription rows are add-only and a purchase must not detach or rewrite the school's past trial.
+
+:::::{dropdown} Schema and decisions
+
+<!-- schema:TrialReport:start -->
+| Column | Type | Notes |
+|---|---|---|
+| `trial_starts` | date | — |
+| `trial_ends` | date | — |
+| `schema_version` | whole number ≥ 0 | default `1` |
+| `snapshot` | JSON | — |
+| `generated_at` | date + time | set on create |
+
+**Table rules**
+
+- `ordering = ['-trial_ends', '-id']`
+- `constraints = [models.UniqueConstraint(fields=['trial_starts', 'trial_ends'], name='one_report_per_trial'), models.CheckConstraint(condition=models.Q(schema_version__gte=1), name='trial_report_positive_schema_version'), models.CheckConstraint(condition=models.Q(trial_ends__gte=models.F('trial_starts')), name='trial_report_dates_in_order')]`
+<!-- schema:TrialReport:end -->
+
+**Why it exists.** A purchase or a later roster edit must not rewrite what a school achieved
+in its trial. The report freezes after the trial's last day and remains available through the
+bonus, paid and coming-back stretches.
+
+**Decisions.** Both targets are evaluated over the whole trial. Records are replayed in time
+order; saved maxes compare on an Epley-normalized one-rep basis. Account peaks are captured
+while each week runs, with an explicit fallback flag for older rows. Speed uses a supported
+load–speed line where possible, a most-lifted shared-load fallback otherwise, and omits any
+athlete who has neither rather than inventing a conversion.
+
+:::::
+
 ## System
 
 Plumbing, not training data.
@@ -1558,6 +1674,10 @@ A durable record that "something changed" — written the instant it happens; a 
 | `publish_attempts` | whole number ≥ 0 | default `0` |
 | `last_error` | text | max 255 |
 | `is_simulated` | true/false | default `False` |
+
+**Table rules**
+
+- `indexes = [models.Index(fields=['id'], condition=models.Q(published_at=None), name='monitoring_unsent_id')]`
 <!-- schema:MonitoringEvent:end -->
 
 
@@ -1599,13 +1719,13 @@ Persistent, locked first-run marker; never inferred from a deleted account. Enro
 | `setup_code_expires_at` | date + time | optional |
 <!-- schema:InstallationSetup:end -->
 
-<!-- TO FILL IN: move these two lines out of this comment, then retitle
-     the dropdown above from 'Schema' to 'Schema and decisions'.
+**Why it exists.** Room Layout's Rack Wi-Fi card shows the password behind Show, and the
+copy the base station passes in when it starts (`AP_PASSWORD`) is out of date after a change
+until the next restart. This keeps the password the app last sent to be applied.
 
-**Why it exists.** (what this table is for, in one or two sentences)
-
-**Decisions.** (what was chosen here, and what was rejected)
--->
+**Decisions.** Sealed, not hashed, because coaches must be able to read it back (the same
+reason as the common login). One row at most. Rejected: reading the host's config file from
+the container, which would mean giving the app access to the base station's network settings.
 
 :::::
 
@@ -1634,7 +1754,7 @@ Per-coach account state that is not part of Django's User table. Only `must_chan
 
 ### `AthleteLoginLink`
 
-A one-time link a coach sends an athlete, to make (or remake) their login. Treated like a password: the link itself is never stored, only a one-way hash of its secret part, the same way Django stores passwords. It works once, expires after 3 days, and a newer link cancels it. All of that is checked in services/login_links.py; this table only records what happened.
+A one-time link a coach sends an athlete, to make (or remake) their login. Treated like a password: the link itself is never stored, only a one-way hash of its secret part, the same way Django stores passwords. It works once and expires after 3 days. A newer link leaves it working; once any of the athlete's links makes a login, the rest are cancelled. All of that is checked in services/login_links.py; this table only records what happened.
 
 :::::{dropdown} Schema and decisions
 
@@ -1687,8 +1807,10 @@ A one-time code an athlete gives their sensor, so the sensor can claim itself. T
 | `expires_at` | date + time | — |
 | `used_at` | date + time | optional |
 | `cancelled_at` | date + time | optional |
-| `athlete` | link → | → `Athlete`, on delete: `CASCADE`, reverse: `sensor_claim_codes` |
+| `athlete` | link → | → `Athlete`, on delete: `CASCADE`, optional, reverse: `sensor_claim_codes` |
+| `name` | text | max 40 |
 | `sensor` | link → | → `Node`, on delete: `SET_NULL`, optional, reverse: `+` |
+| `replaces` | link → | → `Node`, on delete: `SET_NULL`, optional, reverse: `+` |
 <!-- schema:SensorClaimCode:end -->
 
 **Why it exists.** Online, an athlete adds their own sensor without anyone's help. The
@@ -1710,5 +1832,328 @@ code is how the school knows the sensor that sends it belongs to that athlete (s
   typing sensor IDs on the roster (claiming does it).
 
 :::::
-<!-- SCHEMA SECTION END -->
 
+### `PasswordSetAt`
+
+When a login's password was last set (spec 18, Phase 0). A new password signs out every device signed in with the old one, for every kind of login: a sign-in made before this moment is refused, both when it is used and when it asks to be renewed (authentication.py). Written only by services/passwords.py, the one place a password is set. A login with no row here has never had its password changed since this was added, so nothing is refused.
+
+:::::{dropdown} Schema
+
+<!-- schema:PasswordSetAt:start -->
+| Column | Type | Notes |
+|---|---|---|
+| `user` | one-to-one → | → `auth.User`, on delete: `CASCADE`, reverse: `password_set_at` |
+| `at` | date + time | — |
+<!-- schema:PasswordSetAt:end -->
+
+<!-- TO FILL IN: move these two lines out of this comment, then retitle
+     the dropdown above from 'Schema' to 'Schema and decisions'.
+
+**Why it exists.** (what this table is for, in one or two sentences)
+
+**Decisions.** (what was chosen here, and what was rejected)
+-->
+
+:::::
+
+### `CommonLogin`
+
+The school's common login: one username and password shared by every rack tablet and TV online (spec 18, Phase 0). Like every login here, its role comes from what it is attached to (roles.py): a login attached to this row is "common". One per school, so one row at most (`one` is always 1, and unique). An administrator makes it and changes its password; every coach may read it back with Show (a coach signs the tablets in), so it is also kept sealed (`password_sealed`, services/sealed.py), which a normal password never is. Online only: a gym box needs no login on its racks.
+
+:::::{dropdown} Schema
+
+<!-- schema:CommonLogin:start -->
+| Column | Type | Notes |
+|---|---|---|
+| `one` | PositiveSmallIntegerField | **unique**, default `1` |
+| `user` | one-to-one → | → `auth.User`, on delete: `CASCADE`, reverse: `common_login` |
+| `password_sealed` | long text | — |
+| `created_at` | date + time | set on create |
+
+**Table rules**
+
+- `constraints = [models.CheckConstraint(condition=models.Q(one=1), name='one_common_login')]`
+<!-- schema:CommonLogin:end -->
+
+<!-- TO FILL IN: move these two lines out of this comment, then retitle
+     the dropdown above from 'Schema' to 'Schema and decisions'.
+
+**Why it exists.** (what this table is for, in one or two sentences)
+
+**Decisions.** (what was chosen here, and what was rejected)
+-->
+
+:::::
+
+### `CommonDevice`
+
+One device signed in with the common login: a rack tablet or a TV (spec 18). Made at each sign-in; its id travels inside that sign-in's tokens, so signing one device out (`signed_out_at`) stops that device at once and leaves the others alone. A device signing in again gets a new row and its older open row is closed, so an old sign-in can never come back to life. Rows are kept after sign-out, for the record; the coach's list shows only the open ones.
+
+:::::{dropdown} Schema
+
+<!-- schema:CommonDevice:start -->
+| Column | Type | Notes |
+|---|---|---|
+| `common_login` | link → | → `CommonLogin`, on delete: `CASCADE`, reverse: `devices` |
+| `device_id` | text | max 64 |
+| `label` | text | max 80 |
+| `signed_in_at` | date + time | set on create |
+| `last_seen_at` | date + time | optional |
+| `signed_out_at` | date + time | optional |
+
+**Table rules**
+
+- `indexes = [models.Index(fields=['common_login', 'signed_out_at'])]`
+<!-- schema:CommonDevice:end -->
+
+<!-- TO FILL IN: move these two lines out of this comment, then retitle
+     the dropdown above from 'Schema' to 'Schema and decisions'.
+
+**Why it exists.** (what this table is for, in one or two sentences)
+
+**Decisions.** (what was chosen here, and what was rejected)
+-->
+
+:::::
+
+### `RackWifi`
+
+The rack Wi-Fi password the app last sent to be applied (spec 10 Phase 5). The base station hands the app its Wi-Fi password when it starts (AP_PASSWORD), but a change is applied by the host into its own config file, so the app's copy stays the old one until the next restart. So the app also keeps the password it last sent, sealed like the common login's (services/sealed.py), and Show and the "still the default" check read this first. Local only; one row at most.
+
+:::::{dropdown} Schema and decisions
+
+<!-- schema:RackWifi:start -->
+| Column | Type | Notes |
+|---|---|---|
+| `one` | PositiveSmallIntegerField | **unique**, default `1` |
+| `password_sealed` | long text | — |
+| `changed_at` | date + time | set on save |
+
+**Table rules**
+
+- `constraints = [models.CheckConstraint(condition=models.Q(one=1), name='one_rack_wifi')]`
+<!-- schema:RackWifi:end -->
+
+<!-- TO FILL IN: move these two lines out of this comment, then retitle
+     the dropdown above from 'Schema' to 'Schema and decisions'.
+
+**Why it exists.** (what this table is for, in one or two sentences)
+
+**Decisions.** (what was chosen here, and what was rejected)
+-->
+
+:::::
+
+### `UsageWeek`
+
+One school week (Monday to Sunday, in the school's time zone) as the usage page counts it (spec 13 Phase 1). Written once, the first time anything reads that week. WHY THIS IS STORED RATHER THAN DERIVED (the second deliberate exception to this codebase's derive-don't-store rule, after DailyReport): who belongs to which group is current-state only. Moving an athlete or archiving one rewrites nothing, so last month's roster can't be worked out later. This row keeps it. - `roster`: every athlete who wasn't archived and was in at least one group when the row was written (on the remote server that's Monday morning, by `record_usage`), each with their groups: [{"id", "name", "groups": [group ids]}]. An athlete added after the week began waits for their first full week. - `groups`: those groups' names as they were: [{"id", "name"}]. - `scheduled_group_ids`: the groups with a session on the calendar that week. A group scheduled later in the same week is added as the week runs, and the list is frozen with the result. - `result`: frozen once the week is over, never changed after: who logged a real set, and who logged one on their own login ({"logged": [ids], "own_login": [ids]}). Empty while the week is still running; the page works it out live until then. services/school_usage.py is the only reader and writer.
+
+:::::{dropdown} Schema and decisions
+
+<!-- schema:UsageWeek:start -->
+| Column | Type | Notes |
+|---|---|---|
+| `week_start` | date | **unique** |
+| `schema_version` | whole number ≥ 0 | default `1` |
+| `roster` | JSON | — |
+| `groups` | JSON | — |
+| `scheduled_group_ids` | JSON | — |
+| `recorded_at` | date + time | set on create |
+| `result` | JSON | optional |
+| `frozen_at` | date + time | optional |
+| `peak_athlete_accounts` | whole number ≥ 0 | optional |
+| `peak_coach_seats` | whole number ≥ 0 | optional |
+
+**Table rules**
+
+- `ordering = ['-week_start']`
+<!-- schema:UsageWeek:end -->
+
+**Why it exists.** A school's trial is judged on how many of its athletes lifted each week
+(spec 13). That needs the week's roster, and group membership is current-state only: once
+a coach moves or archives an athlete, last month's roster is gone. One row per week keeps it.
+
+**Decisions.** **Stored, not derived: the second deliberate exception** to the
+derive-don't-store rule, after `DailyReport`, for the same reason: history must keep saying
+what was true then. The row is written the first time anything reads that week (no
+scheduler exists on a local install); online, the daily `record_usage` job writes it by
+Monday morning. Its result (who logged, who logged on their own login) is frozen onto the
+same row once the week is over, as athlete ids rather than totals, so the % by group can
+still be worked out from the frozen roster, along with the names and groups of anyone who
+lifted but wasn't on the roster (real use always counts). Counting starts with the earliest
+row; no row is ever written for a week before it, so no history is guessed. Which groups had something scheduled is kept
+from the moment the row is written and grows if a coach schedules a group later that same
+week (rejected: freezing it at the first read, which would have told a school that
+schedules on Tuesday that its week had nothing scheduled). `services/school_usage.py` is
+the only reader and writer.
+
+:::::
+
+### `SchoolSubscription`
+
+What the school pays for, as Devin last recorded it (spec 13 Phase 2). ADD-ONLY: every change writes a new row and the old ones stay, which is the school's "subscription updates" history (the same pattern as saved maxes). The subscription in force is the newest row whose add-on hasn't ended. No row at all means no limits. Only Devin writes it, with `set_subscription`; services/subscription.py is the only reader and writer. - `tier`: Trial is its own unlimited tier; Starter, Program and Elite are paid. - `athlete_account_limit`: athletes with their own login. Rack-only athletes and shared rack logins never count. Empty on Trial. - `coach_seat_limit`: active coach logins, admins included. Empty on Trial. - `trial_starts` / `trial_ends`: the trial itself. Full access continues for 14 more bonus days; after that an unpaid school becomes history-and-export only. - `purchased_on`: when a paid subscription began. Empty only on an unpaid Trial row; this, not an invoice, is what proves a school bought. - `renews_on`: the paid renewal date, empty on Trial. - `add_on_ends_on`: the last day of an add-on. The day after, this row stops being in force and the school goes back to the row before it. - `grace_until`: Devin's later date for pausing a school that is over its limit. - `note`: Devin's own note about this change; the school never sees it.
+
+:::::{dropdown} Schema and decisions
+
+<!-- schema:SchoolSubscription:start -->
+| Column | Type | Notes |
+|---|---|---|
+| `tier` | text | max 32 |
+| `athlete_account_limit` | whole number ≥ 0 | optional |
+| `coach_seat_limit` | whole number ≥ 0 | optional |
+| `time_zone` | text | max 64, default `'America/Chicago'` |
+| `renews_on` | date | optional |
+| `trial_starts` | date | optional |
+| `trial_ends` | date | optional |
+| `purchased_on` | date | optional |
+| `add_on_ends_on` | date | optional |
+| `grace_until` | date | optional |
+| `recorded_at` | date + time | set on create |
+| `note` | long text | — |
+
+**Table rules**
+
+- `ordering = ['-recorded_at', '-id']`
+<!-- schema:SchoolSubscription:end -->
+
+**Why it exists.** What a school pays for decides how many athlete accounts and coach seats it
+can have, and its Subscription tab shows the history of that. (A school with no row has no limits.)
+
+**Decisions.** Add-only: a change is a new row, so the history keeps itself. An add-on that ends
+needs no job to remove it: its row simply stops being in force the day after. Trial is unlimited
+through its 14-day bonus and then becomes history-and-export only; it never starts an over-limit
+clock. A new paid row's `purchased_on` restores full access and starts its limits that day. Only a
+command writes it; the app never handles money.
+
+:::::
+
+### `OverLimitSpell`
+
+One stretch of a school being over its subscription's limit (spec 13 Phase 2). Why it is stored: the 28 days before anything pauses count from the day the school went over, which can't be worked out later. One row per spell and per kind; `ended_on` is empty while the school is still over. `days_carried` is the days used by an earlier spell this one resumed (over again within 30 days). Nothing about pausing is stored on a person: services/subscription_limits.py works it out.
+
+:::::{dropdown} Schema and decisions
+
+<!-- schema:OverLimitSpell:start -->
+| Column | Type | Notes |
+|---|---|---|
+| `kind` | text | max 16, choices: `KINDS` |
+| `started_on` | date | — |
+| `ended_on` | date | optional |
+| `days_carried` | whole number ≥ 0 | default `0` |
+
+**Table rules**
+
+- `ordering = ['-started_on', '-id']`
+- `constraints = [models.UniqueConstraint(fields=['kind'], condition=models.Q(ended_on__isnull=True), name='one_open_over_limit_spell_per_kind')]`
+<!-- schema:OverLimitSpell:end -->
+
+**Why it exists.** A school over its limit gets 28 days before anything pauses, counted from the
+day it went over. That day can't be worked out later.
+
+**Decisions.** Nothing about pausing is stored on an athlete or a coach: who is paused is worked
+out from the subscription, a count and this row, so getting back under needs nothing undone.
+
+:::::
+
+### `Invoice`
+
+An invoice Devin sent the school, shown on the Subscription tab (spec 13 Phase 2). A record only: the app never handles money. Empty `paid_on` means unpaid.
+
+:::::{dropdown} Schema and decisions
+
+<!-- schema:Invoice:start -->
+| Column | Type | Notes |
+|---|---|---|
+| `number` | text | **unique**, max 64 |
+| `issued_on` | date | — |
+| `amount` | decimal | — |
+| `paid_on` | date | optional |
+
+**Table rules**
+
+- `ordering = ['-issued_on', '-id']`
+<!-- schema:Invoice:end -->
+
+**Why it exists.** The school's Subscription tab lists the invoices it was sent.
+
+**Decisions.** A record typed in by whoever runs the service. No payment code.
+
+:::::
+
+### `SubscriptionRequest`
+
+An admin coach asking Devin for something from the request dialog: a tier, an add-on, a renewal (spec 13 Phase 2). Kept with the school's use at that moment.
+
+:::::{dropdown} Schema and decisions
+
+<!-- schema:SubscriptionRequest:start -->
+| Column | Type | Notes |
+|---|---|---|
+| `asked_for` | text | max 200 |
+| `athlete_accounts` | whole number ≥ 0 | — |
+| `coach_seats` | whole number ≥ 0 | — |
+| `requested_by` | link → | → `settings.AUTH_USER_MODEL`, on delete: `SET_NULL`, optional, reverse: `subscription_requests` |
+| `note` | long text | — |
+| `requested_at` | date + time | set on create |
+| `resolved_at` | date + time | optional |
+
+**Table rules**
+
+- `ordering = ['-requested_at', '-id']`
+<!-- schema:SubscriptionRequest:end -->
+
+**Why it exists.** Every money button sends a request instead of taking money. The request is saved
+here first, then a hosted school with email on emails it to whoever runs the service (spec 13b). The
+row stays even if that email fails, and `eactl usage` lists it.
+
+:::::
+
+### `NoticeDismissal`
+
+A notice one coach has closed (spec 13 Phase 2): a heads-up for a threshold, the over-limit banner for a day, or the renewal notice. `key` says which, so the next threshold, day or renewal shows again.
+
+:::::{dropdown} Schema and decisions
+
+<!-- schema:NoticeDismissal:start -->
+| Column | Type | Notes |
+|---|---|---|
+| `user` | link → | → `settings.AUTH_USER_MODEL`, on delete: `CASCADE`, reverse: `notice_dismissals` |
+| `key` | text | max 80 |
+| `dismissed_at` | date + time | set on create |
+
+**Table rules**
+
+- `constraints = [models.UniqueConstraint(fields=['user', 'key'], name='one_dismissal_per_notice')]`
+<!-- schema:NoticeDismissal:end -->
+
+**Why it exists.** A closed notice has to stay closed on every device that coach signs in on.
+
+:::::
+
+### `EmailCount`
+
+How many emails were sent on one of the school's days (spec 13b): one row for the whole school (blank `address_hash`) and one per address. Kept here so every process shares the count and a restart doesn't reset it. An address is stored only as a one-way code, and its row is deleted by the first send of a later day. Used only by services/emails.py.
+
+:::::{dropdown} Schema and decisions
+
+<!-- schema:EmailCount:start -->
+| Column | Type | Notes |
+|---|---|---|
+| `day` | date | — |
+| `address_hash` | text | max 64 |
+| `count` | whole number ≥ 0 | default `0` |
+
+**Table rules**
+
+- `constraints = [models.UniqueConstraint(fields=['day', 'address_hash'], name='one_email_count_per_day')]`
+<!-- schema:EmailCount:end -->
+
+**Why it exists.** A school may send 200 emails a day, and at most 5 to one address. The count
+has to be shared by every web worker and survive a restart, so it can't live in memory.
+
+**Decisions.** One row per day is locked and counted up before sending, so two sends at once can't
+go over. A log of every email was rejected: it would keep who was emailed and when, which the
+limits don't need. The day is the school's own day, from its subscription's time zone.
+
+:::::
+<!-- SCHEMA SECTION END -->

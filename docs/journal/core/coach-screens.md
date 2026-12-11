@@ -27,14 +27,14 @@ Everything a coach touches: signing in, wiring the room together, planning train
 
 | Job | First | Now | Where it lives |
 |---|---|---|---|
-| The console's shape | eight flat tabs, then the same eight grouped | **three states: Planning, Session, Analytics** (merged Sep 17, `a50e3f7`) | `Dashboard.jsx`, `coach/coachState.js` |
-| Which state you're in | component state | **the URL**: `/coach/planning`, `/coach/session`, `/coach/analytics` | `coach/coachState.js` |
-| Coach API calls | a fetch wrapper per screen | **one helper** | `coach/api.js` |
-| Signing in | two forms, one with the demo login typed in | **one empty form**, with a link to the athlete sign-in | `coach/SignIn.jsx` |
-| A coach's own account | two more tabs | **the menu in the top-left corner** | `coach/AccountMenu.jsx` |
-| Athlete logins (online) | — | **Send login link** on the roster, with a warning dialog | `coach/GroupsView.jsx`, `coach/LoginLinkDialog.jsx` |
+| The console's shape | eight flat tabs, then the same eight grouped | **three states: Planning, Session, Analytics** (merged Sep 17, `a50e3f7`) | `app/CoachWorkspace.tsx`, `lib/coachState.ts` |
+| Which state you're in | component state | **the URL**: `/coach/planning`, `/coach/session`, `/coach/analytics` | `lib/coachState.ts` |
+| Coach API calls | a fetch wrapper per screen | **one helper**, and every call to the server lives in one folder | `api/` |
+| Signing in | two forms, one with the demo login typed in | **one empty form**, with a link to the athlete sign-in | `coach/accounts/SignIn.tsx` |
+| A coach's own account | two more tabs | **the menu in the top-left corner** | `ui/AccountMenu.tsx` |
+| Athlete logins (online) | — | **Send login link** inline on the athlete's Roster row | `coach/planning/RosterRow.tsx`, `ui/SendLoginRow.tsx` |
 
-**Where the code lives:** the console itself is in `react/src/` proper: `Dashboard.jsx` (the shell, the three states and the live room), `WorkoutCatalog.jsx`, `ScheduleWorkspace.jsx`, `ReportsWorkspace.jsx`. `react/src/coach/` started as just sign-in and rack setup, and now also holds the account pages, groups, the session widget, the state navbar, quick notes and login links.
+**Where the code lives:** the shell that shows the three states is `react/src/app/CoachWorkspace.tsx`. The screens are in `react/src/coach/`, one folder per part: `planning/` (Design, groups, roster, calendar), `session/` (the live room, the session strip, quick notes), `analytics/` (history, reports, Behind), `room-layout/` and `accounts/`. Until Nov 2026 most of this sat in one 1,000-line `Dashboard.jsx` and a few other big files; the story is on {doc}`../stack/react`.
 
 ## The problem
 
@@ -60,7 +60,7 @@ Grouped by **when**, not by feature:
 
 | State | The coach is… | Its tabs |
 |---|---|---|
-| **Planning** | setting up training ahead of time | Design, Groups, Workout catalog, Calendar |
+| **Planning** | setting up training ahead of time | Design, Groups, Roster, Calendar |
 | **Session** | running the room right now | Room |
 | **Analytics** | reading what happened | Athlete, History, Notes, Reports |
 
@@ -74,6 +74,23 @@ The first version reset the whole coach app on every state change, because React
 :::
 
 **How the merge was settled.** The branch forked on Aug 5 and the trunk kept moving, so `App.jsx` and `Dashboard.jsx` conflicted. The rule: **the redesign wins on shape, the trunk wins on behaviour the redesign never touched**, decided per hunk by asking which side actually *changed* a thing since the fork, not which was newer. So the states, the navbar, the session widget, groups, quick notes and the empty-room panels' removal came from the redesign; live velocity on the session hero and coach-side sensor linking came from the trunk.
+
+## SESSION is always reachable (spec 15, Dec 2026)
+
+**The problem:** the three-state design dimmed SESSION in the navbar until a day was set ("dim, do not hide": the dimmed step taught the order). In practice it taught a dead end. A coach who walked into the gym with nobody planned had nowhere to go, and starting an unplanned session lived in Planning, the state for *ahead of time*.
+
+**Where I landed:** SESSION can always be opened, with a small dot on it while a day is running. With nothing running it shows two ways in: the next planned day, or a **Quick Training Session** (athletes, workouts, start, in three steps). Unplanned sessions are no longer started from Planning.
+
+**Why the dim rule was dropped:** the empty state does the teaching now. It says what to do next instead of hiding the door, and the dot answers the only question the dim ever answered ("is something live?").
+
+**The live room, in the same spec:**
+
+- **One card per rack.** The read-only observation panel is gone; the picked rack's card always shows, in one of four states (nobody checked in, checked in with no set yet, lifting or resting, false set), each with its badge. "Set 2 of 4" and the first movement come from the athlete's own plan for the day.
+- **The sensor is a badge on the card**, quiet while healthy and amber with words when not, opening a small panel to swap or unlink. Every rack in the list has a sensor dot, so a dead sensor shows on a rack the coach isn't looking at.
+- **The rack list is a shared side panel**: a column that folds on a tablet, a slide-in drawer from a » tab on a phone.
+- **Online**, the strip copies the session link, athletes who joined from home show as racks named after them, the drawer's header counts "N of M joined", and "Not joined yet" (folded at first) offers each missing athlete's login link. The coach never links an online athlete's sensor: the athlete claims it with a code; the roster only shows and removes.
+
+The full record of every call, and who made it, is decision record 006 in `specs/decisions/`.
 
 ## Rack assignment is a screen, not configuration
 
@@ -99,7 +116,26 @@ Coach accounts arrived in October. The first screens were written as two more ta
 - **Until an installation is claimed, every device sees first-run setup**, rack tablets included. A tablet that has seen a claimed installation remembers that, so it can reopen its screen while the server is unreachable. That memory decides what's drawn and grants nothing.
 - **A temporary password opens one screen.** "Choose your own password" replaces the whole workspace until it's done, and the server enforces the same thing.
 - **Athletes are archived, never deleted.** The athlete leaves the roster and every picker, and their tag is freed; everything they lifted is kept. The server refuses while they're in a running session.
-- **Online, the roster has Send login link,** with a dialog that says the link is personal and the session link is the one that's safe to share ({doc}`remote/access`).
+- **Online, the roster has Send login link** inline, with the warning that the link is personal and the session link is the one that's safe to share ({doc}`remote/access`).
+
+## Planning: template, program, then sessions
+
+Planning separates the three things a coach used to create in one step. **Design** builds a
+Training Block (the reusable plan), copies it into a Training Program for one group, and only
+then schedules that program. **Groups** owns membership; **Roster** owns athlete creation and
+login links. Nothing reaches the Calendar before the scheduling step.
+
+**Calendar** focuses on the live Training Session when there is one, otherwise the next
+incomplete Calendar slot, with Coming up and Earlier
+in List or the same days in Month. Setting one up asks which same-date groups will share it,
+creates its roster, and deliberately does not start it. Starting stays in Session. A session's
+name, groups and date come from separate server fields, so a moved day or a group added later
+cannot leave a typed label describing the wrong session.
+
+The pencil can correct a name or date in any state, or undo setup while a Session is
+Ready. Slots deliberately sharing one Session move together. Sessions that join at Start
+keep separate Calendar entries and reports. **Open report** on a Complete entry opens
+that Session’s frozen report in Analytics, even after a Calendar correction.
 
 ## Spreadsheet upload
 

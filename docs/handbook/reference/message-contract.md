@@ -16,7 +16,7 @@ What every REST route takes and returns: the bodies the screens send and get bac
 - **All topics live under `edgeathlete/`.** Never `rack/{n}/...`.
 - **Timestamps are ISO 8601 in UTC**, e.g. `"2026-07-07T07:23:55Z"`. Django and
   JavaScript both parse this natively — don't send epoch numbers.
-- **An athlete is always an object: `{ "id": 4, "name": "Jordan Lee" }`** — never a
+- **An athlete is always an object: `{ "id": 4, "first_name": "Jordan", "last_name": "Lee", "nickname": "" }`** — never a
   bare id or a bare name. You get the stable id (to relate to the database) and
   the display name (to render immediately) in one shot.
 
@@ -32,7 +32,7 @@ Not MQTT, but the same data contract, so they live here too.
   "session_id": 1,
   "label": "Thursday — Lower + Push",
   "roster": [
-    { "athlete_id": 4, "name": "Jordan Lee", "has_data": true,
+    { "athlete_id": 4, "first_name": "Jordan", "last_name": "Lee", "nickname": "", "has_data": true,
       "maxes":   { "1": 315.0 },    // { exercise_id: current reference max (lbs) }
       "targets": { "1": 225.0 } }   // { exercise_id: resolved target weight (lbs) }
   ],
@@ -42,7 +42,12 @@ Not MQTT, but the same data contract, so they live here too.
   ]
 }
 ```
-- **Fetched ONCE** at rack-assignment time, never polled — it drives the whole session.
+- **Fetched ONCE** when the rack screen takes control of its rack, never polled — it drives the whole session.
+  What the rack *does* poll is lighter: while the check-in screen shows names, it asks
+  `GET /api/sessions/active/check-in-list/` (names, status, rack, `has_data`; no plans,
+  maxes or targets) and its hot list every 5 s. An athlete's own rack online asks
+  `GET /api/sessions/active/id/` every 10 s to notice the session ended. (Until spec
+  15b the check-in screen polled this whole route every 5 s.)
 - `exercise_id` is the **Exercise catalog id** (Program, Set, and reference maxes all
   link to that catalog); `maxes` and `targets` are keyed by it.
 - **MINIMAL-PATH shape (as actually built on the existing models).** It differs on
@@ -63,17 +68,24 @@ Not MQTT, but the same data contract, so they live here too.
 ```json5
 {
   "session_id": 1,
-  "athlete": { "id": 4, "name": "Jordan Lee" },
+  "athlete": { "id": 4, "first_name": "Jordan", "last_name": "Lee", "nickname": "" },
   "current_exercise_id": 1,          // SUGGESTED current = first movement not yet complete (Program.id order)
   "movements": [
     { "exercise_id": 1, "name": "Back Squat",
+      "barbell": true,               // lifted on a barbell (Exercise.barbell, kept by us): the plate loader shows only for these
       "planned_sets": 5, "target_reps": 3,
       "target_weight_lbs": 225.0,    // the PRESCRIPTION from Program (never changes here)
       "last_weight_lbs": 230.0,      // actual load of the newest non-false set THIS session (null if none) — the next-set default
       "velocity_zone_min": 0.5, "velocity_zone_max": 0.8,
       "completed_sets": 2, "false_sets": 0,
       "next_set_number": 3,          // completed (non-false) sets + 1 — authoritative set_number at set-create
-      "status": "in_progress" }      // not_started | in_progress | complete
+      "status": "in_progress",       // not_started | in_progress | complete
+      "count_from": null, "count_to": null,   // spec 14 Phase 8: the first and last rep that count, by the plan's numbers (null = all)
+      "each_side": false,            // spec 11 Phase 10: done one side at a time inside one set; target_reps are per side (2 x target_reps a set)
+      "warmup_sets": 2, "warmup_reps": 5, "warmup_percent": 50.0,   // the movement's warm-up (null = none)
+      "warmup_weight_lbs": 115.0,    // warmup_percent of this athlete's max, like target_weight_lbs
+      "completed_warmup_sets": 2,
+      "next_is_warmup": false }      // true: the set to start is a warm-up (next_set_number = its own number)
   ]
 }
 ```
@@ -83,6 +95,10 @@ Not MQTT, but the same data contract, so they live here too.
 - **`next_set_number` is the source of truth for `set_number`** on `POST /api/sets/` — NOT a client counter, so numbering stays correct across rack moves + supersets.
 - **`completed_sets`** counts non-false `Set` rows for that athlete/exercise this session; **`false_sets`** counts false ones. `status` = `complete` once `completed_sets >= planned_sets`.
 - **`current_exercise_id`** is a suggestion only; the athlete may pick any movement.
+- **Warm-ups (spec 14 Phase 8).** While a movement's warm-ups aren't done and no working set is,
+  `next_is_warmup` is true, `next_set_number` is the warm-up's own number (1, 2…), and the rack starts the
+  set with `"is_warmup": true` at `warmup_weight_lbs`. Warm-ups never count in `completed_sets` and never
+  move `last_weight_lbs`; the first working set after them is set 1. Added fields, nothing renamed.
 - **No active session →** `{ "session_id": null, "athlete": {…}, "current_exercise_id": null, "movements": [] }`. **Athlete not in the session roster →** `404`.
 
 :::::
@@ -93,7 +109,7 @@ Each session athlete's current status + when it started, so the rack's rest/chec
 {
   "session_id": 1,
   "athletes": [
-    { "athlete_id": 4, "name": "Jordan Lee", "status": "lifting",
+    { "athlete_id": 4, "first_name": "Jordan", "last_name": "Lee", "nickname": "", "status": "lifting",
       "since": "2026-07-07T07:35:00Z", "rack_number": 1 }
     // status ∈ lifting | resting | ready | not_started
   ]
@@ -105,33 +121,39 @@ Each session athlete's current status + when it started, so the rack's rest/chec
 
 :::::
 
-:::::{dropdown} `DELETE /api/racks/{rack_number}/` — force-clear a wedged rack
+:::::{dropdown} Racks that make themselves: `racks/mine/`, `racks/{rack_number}/name|clear|remove|sensor/`
 :name: mc-rack-remove
 
-The escape hatch for a rack whose screen is physically gone: ends any open set on
-the rack as a **false set**, resets the rack runtime to idle (controller lease
-released, receipts dropped), and sends its `RackScreen` back to the waiting list.
-The sensor/node stays on the rack — a fresh screen on the same rack reuses it.
-Returns `200`:
+A rack is made by its own tablet, not handed out by a coach (spec 10). Both versions use the
+same routes. At a gym the tablet says which device it is in the `X-Rack-Device-ID` header;
+online it is signed in with the school's common login and its device comes from that.
 
-```json5
-{ "rack_number": 1, "cleared": true }
-```
-
-The normal release (`PATCH /api/racks/{device_id}/` with `{ "rack_number": null }`)
-refuses while a set is open; this is the deliberate "kill the rack state" lever a
-coach pulls when nobody can finish that set because the screen is unreachable.
+- **`GET /api/racks/mine/`**: this device's rack, or none yet with the name it would be given.
+- **`POST /api/racks/mine/`** `{ "name" }`: make this device's rack (the next free number, that
+  name or the suggested one). A device that already has a rack gets it back unchanged.
+- **`DELETE /api/racks/mine/`**: this device gives its rack up (the gym's *This is a Coach
+  Tablet*). Refused while a set is open there.
+- **`PATCH /api/racks/{n}/name/`** `{ "name" }`: rename (a coach, or the rack's own tablet).
+  `1` to `40` characters; `404` if no tablet made that rack.
+- **`GET /api/racks/`** (a coach): Room Layout's cards: tablet online, sensor, who is there,
+  status, and the device to sign out.
+- **`POST /api/racks/{n}/clear/`** (a coach): a stuck rack keeps its name, tablet and sensor and
+  goes back to ready; a set in progress ends as a **false set**. Returns
+  `{ "rack_number": 1, "cleared": true }`.
+- **`POST /api/racks/{n}/remove/`** (a coach): the tablet is gone. The rack leaves the list, its
+  sensor is freed and a set in progress ends as a false set. Returns
+  `{ "rack_number": 1, "removed": true }`.
+- **`DELETE /api/racks/{n}/sensor/`** (a coach): take the sensor off the rack. Refused with
+  `409 set_in_progress` while a set is open there.
 
 :::::
 
 :::::{dropdown} `POST /api/racks/{rack_number}/checkin/` — record an athlete signing in at a rack
 Body: `{ "athlete": 4 }`. Writes an append-only `RackCheckIn`, making THIS rack the athlete's current one for the session (newest-wins). Returns `201`:
 ```json5
-{ "session_id": 1, "athlete": { "id": 4, "name": "Jordan Lee" }, "rack_number": 3 }
+{ "session_id": 1, "athlete": { "id": 4, "first_name": "Jordan", "last_name": "Lee", "nickname": "" }, "rack_number": 3 }
 ```
 - No active session → `400`. Unknown athlete, or athlete not on the session roster → `404`.
-- No active physical sensor assigned to that rack → `409` with
-  `{ "code": "rack_sensor_required", "detail": "..." }`; no check-in is written.
 - Called when an athlete taps in on the rack's check-in screen (Phase 11 Step 2). This is the ONE thing that "moves" an athlete to a rack; a later NFC tap would shortcut into the same call.
 
 :::::
@@ -139,7 +161,7 @@ Body: `{ "athlete": 4 }`. Writes an append-only `RackCheckIn`, making THIS rack 
 :::::{dropdown} `GET /api/racks/{rack_number}/checkins/` — the rack's hot list
 The athletes this rack currently "owns" — those whose NEWEST `RackCheckIn` this session is this rack. Surfaced first on the check-in screen for fast re-pick; the full roster (from `/api/sessions/active/`) stays reachable below it.
 ```json5
-{ "session_id": 1, "rack_number": 3, "athletes": [ { "athlete_id": 4, "name": "Jordan Lee" } ] }
+{ "session_id": 1, "rack_number": 3, "athletes": [ { "athlete_id": 4, "first_name": "Jordan", "last_name": "Lee", "nickname": "" } ] }
 ```
 - **Derived** from `RackCheckIn` (newest-wins per athlete); session-scoped; nothing new stored. Polled (~5s) alongside the roster while the check-in screen is up.
 - No active session → `{ "session_id": null, "rack_number": 3, "athletes": [] }`.
@@ -161,7 +183,7 @@ Responses contain no tag ID except where the client supplied it in the request:
 
 ```json5
 { "status": "none" }
-{ "status": "recognized", "athlete": { "athlete_id": 4, "name": "Jordan Lee" } }
+{ "status": "recognized", "athlete": { "athlete_id": 4, "first_name": "Jordan", "last_name": "Lee", "nickname": "" } }
 { "status": "unknown" }
 { "status": "unavailable" }
 ```
@@ -204,17 +226,20 @@ Called when a set STARTS (Phase 11 Step 3). The server returns the created `Set`
 
 :::::
 
-:::::{dropdown} `PUT /api/racks/node-assignment/` — link a sensor to a gym rack
-Exact body: `{ "device_id": "...", "node_id": "rack_3" }`. The screen must
-already have a rack number. Node IDs use `[A-Za-z0-9_-]{1,64}`. Returns `200`:
-```json5
-{ "rack_number": 3, "node": { "id": 2, "node_id": "rack_3",
-  "rack_number": 3, "acquisition_kind": "mqtt" /* status fields */ } }
-```
-- Inactive/simulated nodes, implicit transfers, open sets, and concurrent changes
-  return stable `409` conflicts without changing the mapping.
-- Replacement at the same rack atomically unassigns the prior node. One non-null
-  node mapping per rack is also enforced by the database.
+:::::{dropdown} Linking a sensor to a rack: `racks/{rack_number}/sensors|pairing/`
+A sensor is linked by **one rep**, not by typing its ID (the old `node-assignment` route is
+gone). Either the rack's own tablet (*Set up this rack*) or a coach (Room Layout) can do it.
+
+- **`GET /api/racks/{n}/sensors/`**: the sensors this rack may take (its own, free ones, and a
+  quiet tablet's with no set open), and the pairing in progress, if any.
+- **`POST /api/racks/{n}/pairing/`** `{ "node_id" }`: start the 60-second wait for one rep from
+  that sensor (`201`, with the pairing). **`DELETE`** cancels it (`204`, nothing linked).
+- **`POST /api/racks/{n}/pairing/confirm/`** `{ "node_id" }`: the rep came; links the sensor to
+  the rack if that pairing is still running.
+
+Refusals are `{ "code", "detail" }` with a stable code. On a **local** install the first
+pulse from a sensor the base station does not know makes its row (no owner, no rack, named
+by its ID until a coach names it); online a sensor exists only by claiming itself.
 
 :::::
 
@@ -231,10 +256,18 @@ digest. A claim is an exact body with no extra fields:
   "controller_token": "43-character-canonical-base64url-token" }
 ```
 
-The registered screen must be assigned to rack 3 and rack 3 must have an active,
-non-simulated node. The 20-second lease is measured against `server_time`.
+Two optional booleans may be added, both a deliberate tap and never automatic:
+`"recover": true` (take back a rack whose set was left open, ending that set as a false set)
+and `"take_over": true` (Use this tab, spec 11 Phase 7: the rack's own device takes its rack
+from another of its tabs that still holds the lease; an open set carries on).
+
+The claiming screen must be the one that set rack 3 up (its device) and rack 3 must have
+an active, non-simulated node. The 45-second lease is measured against `server_time`; a controlling screen checks in every 10 s.
 The same holder and token may retry idempotently. Another holder receives
-`409 rack_controller_busy`. After expiry, a quiet rack advances to the next
+`409 rack_controller_busy`; when that holder is another tab of the claiming device, the
+conflict adds `"held_by_this_device": true`, and a claim with `"take_over": true` then
+succeeds with the next `controller_epoch`. A fenced-out tab's `rack_controller_stale`
+carries the same field while a tab of its device holds the rack. After expiry, a quiet rack advances to the next
 `controller_epoch`; an open set can only be reclaimed by the same screen,
 instance, and token and otherwise returns `409 rack_recovery_required`.
 
@@ -256,7 +289,14 @@ during an open set. Accepted release retries return the original response.
 Its snapshot contains rack number, controller-active flag, epoch, lease expiry,
 state version, phase and phase start, selected athlete/exercise, the owner athlete
 (on an online athlete's own rack, spec 04; null on a gym rack), current set id,
-rep count, latest mean/peak/color, update time, and server time. It never contains
+rep count, latest mean/peak/color, update time, and server time. It also carries
+`counted_rep_count` (how many of the set's reps count so far; `rep_count` stays how many were heard),
+`latest_counts` (whether the newest rep counts; null before the first rep) and
+`latest_count_reason` (`past_plan` or `too_slow` when it doesn't, else null); added, nothing renamed.
+Spec 14 Phase 8 adds `lifted_rep_count`, the rack's big number: reps that took a place in the plan so far,
+counted or not (`before_counted`, `after_counted`, `warmup`), never a too-slow one or one past the plan;
+equal to `counted_rep_count` when every rep counts. `latest_count_reason` may also be `before_counted`,
+`after_counted` or `warmup`. It never contains
 the token, digest, screen identity, or client instance identity.
 
 `PATCH` on the same URL requires the four headers plus `command_id` and
@@ -306,9 +346,31 @@ older rows are pruned opportunistically when a new command arrives. The same
   ]
 }
 ```
-- **Weight is not in this body.** The load (`weight_lbs`) is set when the set is
-  *created* (`POST /api/sets/`), not when it completes.
+- **Weight is not normally in this body.** The load (`weight_lbs`) is set when the set is
+  *created* (`POST /api/sets/`), not when it completes. The one exception is a set saved by hand
+  (below), which may send `weight_lbs` (a number ≥ 0 or null) as typed on the form.
 - This is the **only** way `Rep` rows are ever created.
+- **Which reps count (spec 11).** Every rep sent is saved, each with `counts` (boolean) and
+  `count_reason` (`too_slow`, `past_plan`, or from spec 14 Phase 8 `before_counted`, `after_counted`
+  and `warmup`, and from spec 11 Phase 11 `removed`; empty when it counts). `reps_completed`, `avg_velocity`
+  and `peak_velocity` on the saved set come from the counted reps, not from the body. A body with no
+  `reps` keeps its own numbers. The response carries `reps`: `[{ rep_number, mean_velocity,
+  velocity_color, counts, count_reason }]` (`count_reason` null when it counts).
+- **Each side (spec 11 Phase 10).** On a movement done each side the body may carry
+  `first_side` (`right` or `left`): which side the athlete lifted first, flipped on the rack until End
+  Set. Saved as sent (`right` when left out); saved empty on any other movement. The set's 2 × reps
+  places run: the reps before the counted ones, the counted ones (first half one side), then the ones
+  after. The response's set carries `first_side`.
+- **Adjusted before End Set (spec 11 Phase 11).** The body may carry `frame_from`, `frame_to`
+  (the counting frame's first and last rep number) and `removed_rep` (one rep number, or null). The
+  frame counts the plan's number of reps and never more; reps outside it are `before_counted` /
+  `after_counted` (`past_plan` past the plan), the removed one `removed`. A frame that can't be is
+  `400 {"code": "invalid_adjustment"}` and nothing is saved. The response's set carries `adjusted`
+  (true when the frame differs from the plan's own).
+- **Saved by hand (spec 11 Phase 8).** When nothing was measured, the rack sends the typed
+  `reps_completed` (and `weight_lbs`) with no `reps` and no speeds. The set saves with no velocities;
+  it counts in sets and reps done and is never a record. `POST /api/sets/` from a rack with no sensor
+  is allowed for the same reason; a rack whose linked sensor can't be used is still refused.
 - **`is_makeup` isn't in this body either.** Like `weight_lbs`, it's set at set
   *creation* (`POST /api/sets/`, Phase 7/11) based on whether the selected
   athlete already has data for the session — it just rides along on the `Set`
@@ -326,7 +388,7 @@ from, backed by the same function one boolean apart:
 
 | Call | Who | Gets |
 |---|---|---|
-| `GET /api/room-state/` | the wall display (open — nobody logs into a wall screen) | names + numbers only |
+| `GET /api/room-state/` | the wall display (open — nobody logs into a wall screen); online also an athlete on the running session, on their phone (spec 11 Phase 6; read only, never another athlete) | names + numbers only |
 | `GET /api/room-state/?details=true` | the coach tablet (**401 without a coach login**) | adds database ids, the participant roster, and node health |
 
 Everything here is **derived per request** — there is no room-state table. Rack
@@ -356,14 +418,16 @@ advance, so there is nothing to store.
                                      //   ^ set LIFECYCLE, not a velocity judgement
     "status_color": "green",         // green | yellow | red | neutral
                                      //   ^ velocity zone of the LAST rep (different concept)
-    "athlete": { "id": 1, "name": "Jordan Lee" },   // null when nobody is checked in
+    "athlete": { "id": 1, "first_name": "Jordan", "last_name": "Lee", "nickname": "" },   // null when nobody is checked in
     "latest_set": {                                  // null when they haven't lifted yet
       "id": 11, "exercise": "Back Squat", "set_number": 1, "weight_lbs": 205.0,
       "reps_completed": 2, "avg_velocity": 0.68, "peak_velocity": 0.82,
       "is_false_set": false,
       "target_zone": { "velocity_min": 0.5, "velocity_max": 0.8 },
       "reps": [{ "rep_number": 1, "mean_velocity": 0.7, "peak_velocity": 0.9,
-                 "velocity_color": "green" }]
+                 "velocity_color": "green",
+                 "counts": true, "count_reason": null }]   // every rep; a rep that doesn't count says
+                                                           // "past_plan" or "too_slow" (spec 11)
     },
     "node": { "node_id": "rack_1", "battery_level": null,
               "signal_strength": null, "is_stale": true }   // ?details=true only
@@ -374,15 +438,21 @@ advance, so there is nothing to store.
     "velocity_min": 0.5, "velocity_max": 0.8,
     "participant_count": 1
   },
-  "leaderboard": [{ "rank": 1, "athlete": { "id": 1, "name": "Jordan Lee" },
+  "leaderboard": [{ "rank": 1, "athlete": { "id": 1, "first_name": "Jordan", "last_name": "Lee", "nickname": "" },
                     "best_avg_velocity": 0.68 }],   // fastest on `movement`, capped at 20
   "insights": [{ "type": "fastest_set_average", "label": "Fastest set average",
                  "athlete_name": "Jordan Lee", "value": 0.68, "unit": "m/s" }],
-                                     // also: highest_peak_velocity, most_completed_reps
+                                     // also: highest_peak_velocity, heaviest_weight (unit "lb"),
+                                     // most_completed_reps; the last two carry "typed": true when a
+                                     // set typed in by hand made the number
   "truncated": { "racks": false, "leaderboard": false },   // hit a display cap
   "participants": [{ "id": 3, "name": "Alex Kim" }]        // ?details=true only
 }
 ```
+
+`live.rep_count` is the reps that count so far (`counted_rep_count`), not every rep heard. A set saved
+by hand has no `avg_velocity`: it is left out of `leaderboard` and the speed insights, but it counts for
+`heaviest_weight` and `most_completed_reps`, which then say `typed: true` (`services/measured_sets.py`).
 
 **No live session is not an error.** `session` is `null`, counts are `0`, lists are
 empty, HTTP is still 200 — the wall has to render something before the day starts.
@@ -568,20 +638,21 @@ and history tabs sit side by side and a coach flips between them.
 ```json5
 {
   "athlete_id": 4,                    // kept for older callers; prefer `athlete`
-  "athlete": { "id": 4, "name": "Jordan Lee", "created_at": "..." },
+  "athlete": { "id": 4, "first_name": "Jordan", "last_name": "Lee", "nickname": "", "created_at": "..." },
 
   // Aggregated across ALL history — see the truncation note below.
   "summary": {
     "completed_sets": 128, "completed_reps": 384,
     "best_average": 0.82,             // null until they have lifted, never 0.0
     "highest_peak": 1.04,
-    "heaviest_weight": 315.0
+    "heaviest_weight": 315.0,
+    "heaviest_weight_typed": false    // true when a set typed in by hand is the heaviest
   },
 
   // Most-trained movement first; name breaks ties so the order is stable.
   "exercise_summaries": [
     { "exercise": "Back Squat", "completed_sets": 64, "completed_reps": 192,
-      "best_average": 0.78, "heaviest_weight": 315.0 }
+      "best_average": 0.78, "heaviest_weight": 315.0, "heaviest_weight_typed": false }
   ],
 
   "sets": [                           // newest first, 50 most recent
@@ -879,7 +950,7 @@ in that program's TrainingGroup; `DELETE` takes them out of the TrainingGroups c
 prescribing to them, leaving plan-less TrainingGroups alone.
 
 ```json5
-{ "athlete": { "id": 1, "name": "Jordan Lee" },
+{ "athlete": { "id": 1, "first_name": "Jordan", "last_name": "Lee", "nickname": "" },
   "assignment": [
     { "training_program": { "id": 3, "name": "Fall Strength — Varsity",
                             "start_date": "2026-08-01", "end_date": null },
@@ -994,6 +1065,13 @@ answer it just asked for.
 
 Every reply here is marked `Cache-Control: no-store` where it carries a secret. Wrong tries are slowed down on the remote server: 10 wrong in a minute from one address returns `429` `{"code": "too_many_attempts"}`.
 
+School-access refusals keep the server's plain `detail` sentence and a machine-readable `code`:
+`401 account_paused` when a paid school's over-limit clock has paused that login, and `401
+school_inactive` when an unpaid trial's 14-day bonus has ended for an athlete or shared rack
+login. Coaches can still sign in, refresh and read while their school is inactive. A coach's
+blocked write returns `409` with the same `school_inactive` code, so the coach is not signed out;
+`POST /api/usage/requests/`, notice dismissal and their own password change stay available.
+
 :::::{dropdown} `POST /api/auth/login/` — sign in, coach or athlete
 ```json5
 // request
@@ -1085,16 +1163,59 @@ No body. Returns the coach with a new `temporary_password`, and they must change
 
 ## 5. Remote: athletes and sensors
 
-The join and sensor routes are **remote only**: a local install answers `404`. The login-link routes exist on both installs, but only the remote screens use them.
+The join and sensor routes are **remote only**: a local install answers `404`. The login-link routes exist on both installs, but only the remote screens use them, and a local install sends no email.
 
-:::::{dropdown} `POST|DELETE /api/athletes/{id}/login-link/` — make or cancel an athlete's login link
+:::::{dropdown} `GET|POST|DELETE /api/athletes/{id}/login-link/` — make or cancel an athlete's login link
 ```json5
-// POST, no body. 201:
+// POST, no body. 201 (the coach's Copy):
 { "link": "https://<school>/login-link#<lookup>.<secret>", "expires_at": "2026-10-23T14:02:11Z" }
+
+// GET. 200: why a new link can't be made right now, in words for this coach, or null
+{ "refusal": null }
 ```
-- The secret is after the `#`, so a browser never sends it to the server. A newer link cancels the older one. `409` for an archived athlete.
-- `DELETE` cancels their unused link: `204`.
+- The secret is after the `#`, so a browser never sends it to the server. A new link leaves earlier ones working; when any one makes a login, all of them stop. `POST …/login-link/send/` takes `{"email", "link"?}`: a `link` that still works and is this athlete's is emailed as it is, otherwise a new one is made. `409` for an archived athlete.
+- `409` with code `subscription_limit` when the subscription has no room for one more athlete login. Someone who already has a login can always be given a new link.
+- `DELETE` cancels all their unused links, never their login. The send row's **Cancel unused links** (spec 13b). It works with email off and past any limit. `200`:
+  ```json5
+  { "cancelled": true }
+  ```
+  `true` only if this request cancelled a link that could still have been used. `false` when there was none: never made, already used, run out or cancelled (or the athlete is archived). It is decided by one database update, so a link being used at the same moment is never reported cancelled. Check `login_status` to see whether someone now has the login.
 - `DELETE /api/athletes/{id}/login/` removes the athlete's login itself. Their sets, reps and reports stay.
+- A coach's `GET /api/athletes/` also carries each athlete's `login_status`, `login_username`, `link_expires_at` and `email` (`""` if none). Nobody else is ever sent the email.
+
+:::::
+
+:::::{dropdown} `POST /api/athletes/{id}/login-link/send/` — make a login link and email it
+```json5
+// request
+{ "email": "jordan.lee@school.example" }
+
+// 201: a link was made, exactly as above. sent says whether the email service took it
+{ "link": "https://<school>/login-link#<lookup>.<secret>", "expires_at": "2026-10-23T14:02:11Z",
+  "sent": true }
+
+// 201, not sent (or we can't tell): detail says why; the link is the coach's to copy
+{ "link": "…", "expires_at": "…", "sent": false,
+  "detail": "Couldn't send: the email service didn't answer. Try Send again, or use Copy; the link works the same either way." }
+```
+- Checked first, and then **nothing is made**, so an earlier link still works: `400` with code `bad_address`; `400` with code `email_not_sent` when email is off (always, on a local install) or a daily limit is used up; `409` as above.
+- Once a link is made the earlier one is cancelled, whether or not the email goes.
+- The email is saved on the athlete only when `sent` is true. Signing in never asks for it.
+- Daily limits: 200 emails per school and 5 per address.
+
+:::::
+
+:::::{dropdown} `PUT /api/athletes/{id}/email/` — keep, change or clear an athlete's email
+```json5
+// request. "" clears it
+{ "email": "jordan.lee@school.example" }
+
+// 200: what is now saved
+{ "email": "jordan.lee@school.example" }
+```
+- Sends nothing, and makes and cancels no link, so it works with email off and past any limit.
+- `400` with code `bad_address` for anything that isn't one address (or no `email` at all); the saved one is unchanged.
+- Coaches only, **remote only** (`404` on a local install).
 
 :::::
 
@@ -1119,6 +1240,7 @@ The join and sensor routes are **remote only**: a local install answers `404`. T
   "athlete_id": 4, "athlete_name": "Jordan Lee" }
 ```
 - `400` with `fields` (`username` or `password`) for a username that's taken or a password that's too weak. `404` for a link that doesn't work.
+- `409` with code `school_inactive` after an unpaid trial's bonus. The previous login and the unused link are left untouched.
 
 :::::
 
@@ -1144,20 +1266,28 @@ Joining again returns the same rack. See {doc}`../../journal/core/remote/virtual
 
 :::::{dropdown} `GET|POST /api/athlete/sensor-code/` — the code for "Add my sensor"
 ```json5
-// POST, no body. 201 (shown once; works once, for 15 minutes)
+// POST, no body (Add new sensor), or { "replaces": "ea-169a84" } (Swap, spec 12).
+// 201 (shown once; works once, for 15 minutes)
 { "code": "K7MQ-2XPR", "expires_at": "2026-11-05T19:17:11Z" }
 
 // GET: how the newest code is doing
-{ "status": "waiting", "expires_at": "…", "sensor": null }   // waiting | used | expired | none
+{ "status": "waiting", "expires_at": "…", "sensor": null,   // waiting | used | expired | none
+  "replaces": null }                                         // Swap: the sensor it takes the place of
 ```
 - The athlete's page asks `GET` every few seconds, and flips to "linked" once `status` is `used`, with the sensor's ID in `sensor`.
+- **Swap** (spec 12): `replaces` names one of the athlete's own sensors. When a sensor claims with that code, the claim and the old sensor's removal happen in one step: if the claim fails, the old sensor stays; its sets stay either way. Setting up the very sensor the code replaces is just a re-setup (nothing removed). No change to the sensor's own claim.
+- `400` `not_your_sensor` if `replaces` isn't one of the athlete's sensors (someone else's, or no such sensor: the same answer). No code is made.
 
 :::::
 
 :::::{dropdown} `GET /api/athlete/sensors/` · `DELETE /api/athlete/sensors/{node_id}/` — my sensors
 ```json5
-{ "sensors": [ { "node_id": "ea-169a84", "last_seen": "2026-11-05T19:02:11Z", "is_active": true } ] }
+{ "sensors": [   // seen most recently first; never seen last
+  { "node_id": "ea-169a84", "last_seen": "2026-11-05T19:02:11Z", "is_active": true, "state": "live" },
+  { "node_id": "ea-3f9c01", "last_seen": "2026-11-02T08:40:00Z", "is_active": true, "state": "standby" }
+] }
 ```
+- `state` (spec 12): exactly one sensor is `live` (it follows the athlete onto their rack and its reps count); the rest are `standby` (on no rack, so ignored like any unlinked sensor). Live is the sensor seen most recently, but it only passes to another sensor after the live one has sent no pulse for 30 seconds, and never while a set is open. "Seen" means its last pulse. With no sensor switched on, every row is `standby`.
 - `DELETE` removes one of mine: `204`. Its sets stay, and its login on the broker is deleted.
 - A coach removes an athlete's lost sensor with `DELETE /api/athletes/{id}/sensors/{node_id}/`, same answers.
 - `503` `sensors_door_unavailable` if the broker can't be reached to delete the sensor's login. Try again in a few minutes.

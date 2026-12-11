@@ -2,7 +2,7 @@
 this guide — everything about a RACK SCREEN, in one place.
 
 It used to be a section inside base-station.md, which put the tablet's install,
-its Bluetooth sensor and its NFC reader inside a document about the server. Two
+its sensor and its NFC reader inside a document about the server. Two
 different machines, two different jobs: the base station runs the stack, a screen
 runs a browser. If you add to this file, add inside a dropdown — same rule as the
 base station guide.
@@ -87,6 +87,59 @@ not the mechanism and rotation quietly does nothing — it belongs in the
 compositor's config there.
 :::
 
+## Set a rack up
+
+A rack makes itself. There are no numbered slots to hand out and no node IDs to type.
+
+1. **Open the tablet.** A fresh device opens straight on **Set up this rack**. At a gym
+   there is no sign-in. Online, the tablet signs in first with the school's common login
+   (one login per school, for rack tablets and TVs; see {doc}`../../journal/core/remote/access`).
+2. **It makes its rack the moment the screen opens**, named with the next free name
+   (*Rack 1*, *Rack 2*, …). Keep it or type another name.
+3. **Pick the sensor on this bar** from the list. A sensor already on a rack whose tablet
+   is live is not offered.
+4. **Press *Start the 60-second check* and do one rep with the bar.** When the sensor
+   counts that rep it is linked to the rack and the tablet goes on to the rack screen.
+   *No sensor for now* skips the check.
+
+A coach can do the same from **Room Layout** (*Link sensor* or *Change sensor* on the rack's
+card). Both screens show the same 60-second countdown, and the tablet moves on when the
+rep arrives.
+
+:::{dropdown} At a gym: a sensor shows up by itself
+On a local install the first pulse from a sensor the base station does not know makes its
+row: no owner, no rack, named by its ID until a coach names it in Room Layout (name it the
+same as the sticker). Online a sensor exists only by claiming itself with a one-time code,
+so nothing appears on its own there.
+:::
+
+:::{dropdown} A gym tablet that is really a coach tablet
+At the bottom of **Set up this rack** a small link, **This is a Coach Tablet**, gives back
+the rack the screen just made (refused while a set is open) and opens the coach app. The
+tablet remembers the choice. The old three-way picker (Rack Tablet, Base Station Display,
+Coach Admin) is gone: the room display is reached from a rack's corner switch.
+:::
+
+:::{dropdown} The corner switch: rack screen and room display
+While nothing is happening at the rack, a small button in the corner flips the tablet to
+the room display, and the room display has one back to the rack. Each asks first; Cancel
+changes nothing, and a reload keeps whichever the tablet was showing. It is not shown
+during a set.
+:::
+
+:::{dropdown} Clear or Remove (Room Layout)
+Both end a set in progress as a false set, because its reps were on the tablet, and the
+confirm says so. Athletes' sets and check-ins are kept either way.
+
+- **Clear** is for a tablet that is still there but stuck. The rack keeps its name, its
+  tablet and its sensor, and is ready for the next lifter.
+- **Remove** is for a tablet that is gone (broken, taken away, replaced). The rack leaves
+  the list and its sensor is freed to link elsewhere. If that tablet ever comes back it
+  goes to **Set up this rack** and makes a new rack.
+
+*Clear all racks* clears every rack, one at a time.
+:::
+
 ## What the installer sets up
 
 :::{dropdown} Wi-Fi: why it joins the right network
@@ -108,119 +161,22 @@ nmcli -f NAME,DEVICE,STATE connection show --active
 ```
 :::
 
-:::{dropdown} The two hardware agents, and when they are skipped
 
-A rack screen can own two pieces of hardware, each a systemd service:
+:::{dropdown} The hardware agent, and when it is skipped
+
+A rack screen can own one piece of hardware, a systemd service:
 
 | | |
 |---|---|
-| `edgeathlete-rack-agent` | the WT901 Bluetooth sensor |
 | `edgeathlete-nfc-agent` | the USB NFC wristband reader |
 
-**Their dependencies install separately, and neither failure stops the other.**
-`bleak` (Bluetooth) needs Python 3.10+; `pyusb` (NFC) does not. They used to share
-one install, so on Raspberry Pi OS Bullseye — which ships Python 3.9 — the
-unsatisfiable Bluetooth pin aborted the whole provisioning run: no browser, no
-kiosk, and no card reader either, from a library the reader never imports.
+Its dependency (`pyusb`) installs on its own, and a failure there does not stop the rest of
+provisioning: the browser and the kiosk still come up, with the card reader skipped and a
+message saying why.
 
-So on an older image you get a working screen and a working wristband reader, with
-the Bluetooth agent skipped and a message saying why. Reimage to Bookworm if that
-machine needs to drive a WT901.
-
-The Bluetooth service also stays disabled until `BLE_ADDRESS` is filled in, because
-only a live scan can produce it:
-
-```bash
-python3 scripts/hardware/wt901_rack_agent.py --scan
-```
-
-Then set it in `/etc/edgeathlete/rack-agent.conf` and
-`systemctl enable --now edgeathlete-rack-agent`.
-:::
-
-```bash
-scp scripts/rack-screen/rack-bootstrap.sh pi@<screen>:/tmp/
-ssh -t pi@<screen> 'sudo bash /tmp/rack-bootstrap.sh'
-```
-
-Use whatever account the screen was imaged with in place of `pi`. Like the base
-station, the first run prints the screen's public key and waits while you add it as a
-read-only deploy key.
-
-**To update later: `ea-update`** on the screen.
-
-No role argument — a rack screen is a rack screen. A **coach tablet** is the one
-exception and is provisioned by hand:
-`sudo scripts/rack-screen/rack-kiosk-setup.sh coach`.
-
-:::{dropdown} Bluetooth sensor agent (WT901)
-
-The Agent runs on the central Linux host, outside Docker, so Bleak can use BlueZ.
-It owns discovery and connections for every rack. Rack browsers call staff-only
-Django endpoints; Django reaches the Agent through `/run/edgeathlete/ble-agent.sock`.
-Raw 50 Hz frames and BLE addresses stay in the Agent.
-
-```bash
-python3 -m venv .venv-wt901
-.venv-wt901/bin/pip install -r scripts/hardware/requirements.txt
-AGENT_USER="${SUDO_USER:-$USER}"
-AGENT_GROUP="$(id -gn "$AGENT_USER")"
-sudo install -d -o "$AGENT_USER" -g "$AGENT_GROUP" -m 0700 /etc/edgeathlete/ble-agent
-sudo install -d -o "$AGENT_USER" -g "$AGENT_GROUP" -m 0750 /run/edgeathlete
-sudo -u "$AGENT_USER" .venv-wt901/bin/python scripts/hardware/wt901_rack_agent.py \
-  --socket-path /run/edgeathlete/ble-agent.sock \
-  --state-path /etc/edgeathlete/ble-agent/bindings.json \
-  --mqtt-host 127.0.0.1 \
-  --mqtt-port 1883
-```
-
-Add `--enable-provisional-reps` only for private-AP demo or detector
-qualification. It publishes bounded WT901 accepted-rep estimates on the existing
-`edgeathlete/node/{node_id}/rep` topic. Leave it off for normal use until MQTT
-publisher ACLs or accepted-event replay fencing are implemented.
-
-Legacy single-device diagnostics remain available for hardware troubleshooting:
-
-```bash
-.venv-wt901/bin/python scripts/hardware/wt901_rack_agent.py \
-  --address '<physically enrolled address>' \
-  --node-id wt901_test_1 \
-  --allowed-origins 'http://basestation,http://192.168.4.1,http://127.0.0.1:8081'
-curl -fsS http://127.0.0.1:8765/health
-```
-
-The Agent creates `bindings.json` atomically with mode `0600`; do not pre-create
-an empty file. The invoking operator account owns the socket and private state and
-must already be allowed to scan/connect through BlueZ; confirm with
-`bluetoothctl scan on` before launch. The Django container currently runs as root and receives `/run/edgeathlete` through
-`docker-compose.basestation.yml`; no browser or Nginx route exposes the socket.
-The central selection flow never sends an address to Django or a browser. Keep
-each sensor still while its committed connection calibrates. Rack
-check-in remains disabled until server health reports its selected logical node
-as `live` with a sample under one second old.
-
-Failure behavior:
-
-- A disconnect or two seconds without notifications forces BLE reconnect and recalibration.
-- Rack health polling reads fresh samples through the trusted Unix socket. Django
-  rejects MQTT pulses for WT901 nodes, so payload metadata cannot restore freshness.
-- MQTT outages do not affect central BLE health. The Agent reconnects each sensor independently.
-  Opt-in accepted WT901 reps publish only while the broker is reachable;
-  Agent-side replay is not implemented.
-- `403 origin_not_allowed` means the browser origin must be added explicitly to
-  `--allowed-origins`; do not solve it by binding the Agent off-loopback.
-
-Current limitation: launch is manual. Before unattended deployment, add a
-supervised system service. WT901 rep detection is provisional until it passes the
-100-rep and 10-minute noise qualification protocol. Accepted-event queuing is a
-separate later slice.
-
-The current detector uses the 50 Hz acceleration, gyro, and orientation frame.
-The configured `0x61` WT901 payload has no altitude channel. A rep must complete a
-translation away from and back near its calibrated starting position. A completed
-return does not require a long pause between consecutive reps; stillness after an
-incomplete return rejects the movement. Pickup, wiggle, and rotation-only motion
-must not be used as rep demos.
+**The WT901 Bluetooth sensor is retired** (spec 10): every sensor now talks MQTT over the
+base station's Wi-Fi. Provisioning no longer installs a Bluetooth agent, and re-provisioning
+an old tablet removes the old `edgeathlete-rack-agent` unit and its config.
 :::
 
 :::{dropdown} NFC reader
@@ -244,8 +200,7 @@ limits event processing to five cycles per second. A held tag creates one event;
 remove it before tapping again. After USB recovery, remove and retap the tag to
 generate a fresh notification. Unknown and off-roster tags both display
 `Wristband not recognized`. USB errors close and reopen the reader every two
-seconds until it recovers. BLE acquisition and active-set completion do not depend
-on NFC.
+seconds until it recovers. Setting up a rack and finishing a set do not depend on NFC.
 
 Store tag mappings through a protected operator workflow or import. Use canonical
 uppercase hex without separators, never place a real tag ID in this repository or
@@ -259,8 +214,8 @@ work was planned as Phases 13 and 17 and never landed here, so there is nothing 
 flash and no steps to follow. See {doc}`../../journal/timeline` for where that sits.
 
 This is worth stating plainly rather than leaving as a promise, because every sensor
-you can currently drive is either a **WT901 over Bluetooth** (the dropdown above) or
-the **software simulator** (`ea-sim`). Both work without flashing anything.
+you can currently drive is either a **Wi-Fi sensor that talks MQTT** or the **software
+simulator** (`ea-sim`). The simulator works without flashing anything.
 :::
 
 ## When something is wrong
@@ -309,10 +264,8 @@ That is `recovery_required` — an open set whose screen is gone, or a controlle
 lease that got stuck. The rack screen renders it as `active`, so it looks like an
 ordinary set with no way out.
 
-A coach clears it from the room layout: **Release screen** on that rack. It ends
-the open set as a false set, resets the controller, and sends the tablet back to
-setup. The sensor stays on the rack.
-
-⚠️ If a WT901 is linked, unlink the sensor first — the console will tell you.
-Re-linking a Bluetooth sensor has to be done standing at the rack.
+A coach clears it from **Room Layout**: **Clear** on that rack's card. It ends the open
+set as a false set, resets the controller, and leaves the rack with its name, its tablet
+and its sensor, ready for the next lifter. If the tablet itself is gone, use **Remove**
+instead.
 :::

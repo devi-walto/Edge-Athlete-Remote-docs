@@ -31,11 +31,15 @@ costs tens of dollars, not thousands.
 comparison that matters is the order of magnitude.)
 
 :::{important}
-**There is no internet in the gym.** The base station broadcasts its own Wi-Fi and
-everything joins that. No cloud, no accounts, nothing phoning home.
+**There is no internet in the gym.** The local install's base station broadcasts its
+own Wi-Fi and everything joins that. No cloud, no accounts, nothing phoning home.
 
 This one fact explains a surprising number of decisions later — including a whole
 class of browser features we are not allowed to use.
+
+**The same app also runs online.** The remote server hosts each school at its own
+HTTPS address, with coach and athlete logins and sensors that connect over the
+internet ({doc}`journal/core/remote/hosting`). Where the two differ, the page says so.
 :::
 
 ## The four devices
@@ -58,8 +62,10 @@ node ──► broker ──► rack screen ──► browser storage
 
 Two things in that line surprise people, and both are deliberate:
 
-**The server never sees a single rep.** Reps go node → broker → tablet and stop
-there. The database gets one write per completed **set**.
+**The server never sees a single rep message.** Reps go node → broker → tablet and
+stop there. The `Rep` rows are written once per completed **set**. The tablet does
+tell the server each new rep count as it goes, so the room can show it; that saves
+the rack's live state, not the rep.
 
 **The tablet is what keeps the data safe**, not the server. Reps are written to
 browser storage as they arrive, so a Wi-Fi drop mid-set loses nothing.
@@ -71,8 +77,8 @@ once for a whole group; each athlete's bar is worked out against their own curre
 max when the screen is read. That max can go **down**, and prescribed weights follow
 it down. That is the design — {doc}`handbook/reference/database-tables`.
 
-**Some files are frozen.** `react/src/rack/`, `react/src/db/repBuffer.js` and
-`react/src/device.js` are a fixed contract. Build alongside them, not inside them.
+**Some files are frozen.** `react/src/rack/`, `react/src/live/repBuffer.ts` and
+`react/src/lib/deviceId.ts` are a fixed contract. Build alongside them, not inside them.
 
 **Live updates do not go through the web server.** Screens talk to the broker
 directly. Adding a WebSocket layer to Django was considered and rejected —

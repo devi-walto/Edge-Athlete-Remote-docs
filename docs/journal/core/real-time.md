@@ -18,9 +18,9 @@ Everything that updates a screen without someone pressing refresh. For every top
 |---|---|---|---|
 | Live updates | Django Channels, considered | **MQTT through one Mosquitto broker** | We already needed a broker for the sensors |
 | Browser connection | plain `ws://` on 9001 | local: still `ws://` on 9001 · remote: **`wss://<school>/mqtt` through Traefik** | A secure page refuses an insecure socket |
-| MQTT in the browser | a new random client name every reconnect, QoS 0 | **mqtt.js with a stable client name, `clean: false`, QoS 1** | The broker can now hold messages for a screen that blinked off |
+| MQTT in the browser | a new random client name every reconnect, QoS 0 | **mqtt.js, QoS 1.** The rack screen: a stable client name and `clean: false`. The room feed: `clean: true`, and it fetches the room again on every connect | The broker can hold reps for a rack screen that blinked off; the room feed doesn't need a queue, it asks the server |
 | MQTT on the sensor | PubSubClient, QoS 0 only | **ESP-MQTT, reps at QoS 1** | See {doc}`remote/sensors` |
-| Telling screens the room changed | Django broadcasting the data | **a `MonitoringEvent` row, sent by `monitoring-publisher`, retained** | A missed message can't leave a screen wrong, and nothing private goes on the broker |
+| Telling screens the room changed | Django broadcasting the data | **a `MonitoringEvent` row, sent by `monitoring-publisher`, retained, at most one a second** | A missed message can't leave a screen wrong, and no athlete names or ids go on the broker |
 | Broker memory | none: everything lost on restart | **`persistence true`**, kept 1 day per client | Queued messages survive a broker restart |
 
 ## The problem
@@ -56,9 +56,9 @@ One **Mosquitto** broker, and everything talks to it. Sensors publish, browsers 
 
 **What I passed on:** writing every rep. The base station also runs the broker, the web server and the screens on modest hardware. Per-rep writes across many racks is real load, and the useful unit of training data is the set, not the rep.
 
-**Where I landed:** Django subscribes to **`edgeathlete/node/+/pulse` only**, the heartbeats. Reps go from the sensor to the rack screen and stop there. The rack screen saves each one in the browser first, then sends the whole set at once when it ends: **one database write per set.** That's {ref}`POST /api/sets/{id}/complete/ <mc-set-complete>`, the only place reps are written.
+**Where I landed:** Django subscribes to **`edgeathlete/node/+/pulse` only**, the heartbeats. Reps go from the sensor to the rack screen and stop there. The rack screen saves each one in the browser first, then sends the whole set at once when it ends: **the `Rep` rows are written once per set.** That's {ref}`POST /api/sets/{id}/complete/ <mc-set-complete>`, the only place reps are written.
 
-**What it cost:** the server doesn't have a live rep count, so the room can't tick up from server data alone. The rack screen reports its rep count and latest speed through the rack-state route as it goes, and the room shows that.
+**What it cost:** the server doesn't have a live rep count, so the room can't tick up from server data alone. The rack screen reports its rep count and latest speed through the rack-state route (`PATCH /api/racks/{n}/state/`) as it goes, and the room shows that. **So each rep still writes to the database, just not a `Rep` row:** the rack-state update saves the rack's live row (`RackRuntime`), a receipt for the command (`RackCommandReceipt`) and a `MonitoringEvent`. Three small writes per rep, then the real rows once per set.
 
 :::{admonition} If you're changing how sensors talk
 :class: important
@@ -78,13 +78,19 @@ One **Mosquitto** broker, and everything talks to it. Sensors publish, browsers 
 
 **Where I landed:** tell the screens only that **something changed**, and let them ask the server for the truth.
 
-1. Every change writes a `MonitoringEvent` row **in the same database transaction** as the change itself. If the change rolls back, so does the event. If the event can't be written, the change doesn't happen.
-2. The `monitoring-publisher` worker sends each row, in order, as `room_state_changed` on `edgeathlete/dashboard/state`: a reason and a revision number, no athlete data. It's **retained**, and the row is only marked sent once the broker confirms.
-3. The screens skip any revision they've already seen and fetch {ref}`GET /api/room-state/ <mc-room-state>`.
+1. A change the room can see writes a `MonitoringEvent` row, nearly always **in the same database transaction** as the change itself. If the change rolls back, so does the event. If the event can't be written, the change doesn't happen. Every rep on the rack-state route writes one too.
+2. The `monitoring-publisher` worker wakes **once a second**. If any rows are unsent, it sends **one** `room_state_changed` message on `edgeathlete/dashboard/state` for the newest of them: a reason and a revision number, no athlete data. It's **retained**. It waits up to 2 seconds for the broker to confirm, then marks every row up to that revision sent. So ten reps in one second make ten rows but one message.
+3. The screens skip any revision they've already seen and fetch {ref}`GET /api/room-state/ <mc-room-state>`. Each screen keeps **one fetch in flight** and starts at most one a second on the coach's screen (one every 2.5 seconds on the wall and phones, spec 15b step 7.3); a newer revision that lands meanwhile waits for the next one.
 
-A screen that misses a message just catches up on the next one, or on the retained one when it reconnects. The server is the only place the room's picture is put together.
+A screen that misses a message just catches up on the next one, on the retained one, or on the fetch it makes every time it connects. As a backstop it also fetches every **90 seconds** while the broker is live (20 while it's reconnecting). A hidden page fetches nothing, and catches up once when it's shown. The server is the only place the room's picture is put together.
 
-**What it cost:** every update is a message plus a fetch, not just a message. And the old data broadcasts are still sent, but nothing listens to them any more ({doc}`../../handbook/reference/mqtt-topics`). They're leftovers to remove.
+**Known gaps.** Starting a **Quick Training Session** (the coach panel's Start, `POST /api/sessions/`) writes no `MonitoringEvent`, so the room learns of it at the next change, a reconnect, or the backstop. Starting a planned session (`POST /api/sessions/{id}/start/`) writes one, but saves the start and then the row one after the other, not in one transaction.
+
+**How many rows to expect.** Unsent rows are normally only what committed since the publisher's last wake: about a second's worth. They pile up only while the broker is down, and the first message after it comes back covers them all. Sent rows are kept for a day. Once a day (and when the publisher starts) it deletes every row older than 24 hours, sent or not, in batches of 1,000, each in its own transaction. **The newest row is never deleted**, because its id is the room's revision. The same daily pass also forgets expired sign-in tokens.
+
+**The fetch is built once and remembered.** Each Django web worker keeps the finished room reply for up to **5 seconds**, one copy for the wall and one for the coach, and a miss is built once no matter how many screens are waiting on it. The coach's copy is used again only while the newest revision, the number of unsent rows and the running session are all unchanged; the wall's copy may also be reused for up to **1 second** across a new revision (spec 15b step 7.3: the phones watching are the server's biggest load at a big class, and a sub-second lag is invisible on a shared screen). Anything else builds a fresh one. So most screens get the remembered copy, and the first screen after a change pays for the build. Since spec 15b a fresh build costs about the same number of database queries whatever the class size; the reply itself still grows with the room.
+
+**What it cost:** every update is a message plus a fetch, not just a message, and the coach's screens are about a second behind and the wall and athletes' phones a few seconds, on purpose. The old data broadcasts that carried athlete names (`leaderboard_update`, `rack/{n}/state`) were removed in spec 15b, and the screens' listener can now only read the topics screens use ({doc}`../../handbook/reference/mqtt-topics`).
 
 ## Getting every message through
 
@@ -92,7 +98,7 @@ The first version lost messages easily: browser subscriptions at QoS 0, a **new 
 
 All four are fixed:
 
-- **The browser** connects with a stable name (`<device id>-<tab id>`) and `clean: false`, and subscribes at QoS 1. The broker queues messages for a screen that drops for a moment.
+- **The rack screen** connects with a stable name (`<device id>-<tab id>`) and `clean: false`, and subscribes at QoS 1. The broker queues reps for a screen that drops for a moment. **The room feed** (the room display and the coach's live room) connects with `clean: true` instead: it has nothing to queue, because it fetches the room again each time it connects and gets the retained message.
 - **The broker** has `persistence true`, and keeps a disconnected client's queue for 1 day.
 - **The sensor** moved from PubSubClient to ESP-MQTT and sends reps at QoS 1, kept until the broker confirms ({doc}`remote/sensors`). QoS 1 means *at least* once, so the rack screen drops a rep it has already stored.
 - **Django** publishes at QoS 1.
@@ -110,4 +116,4 @@ All four are fixed:
 
 - **The broker is a front-end dependency.** If it's down, nothing updates live, though every finished set is still saved.
 - **No HTTPS on the local install** while the browser connects over plain `ws://`.
-- **A room update is a message and a fetch.** Cheap, but twice the round trips.
+- **A room update is a message and a fetch.** The rack-state route makes one per rep, so in a busy room the publisher groups them into at most one message a second, and each web worker remembers the built room for 5 seconds. Without those two, every rep would have meant a fresh room build for every screen.

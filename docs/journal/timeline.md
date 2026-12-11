@@ -150,12 +150,13 @@ Each sprint is one weekly report.
 - **Nov 4:** a load test with phantom athletes. Each school uses about a third of a gigabyte of memory, whether anyone's lifting or not.
 - **Nov 5:** an Ubuntu kernel update (7.0.0-42) broke every container after a test reboot: AppArmor started applying the host's rules inside them. Rolled back to the previous kernel and held kernel updates until after Nov 11.
 - **Nov 5–6:** these docs, rewritten as a journal and reorganised into Handbook and Journal.
+- **Nov 12–16:** shared racks online (spec 10): a school's common login for rack tablets and TVs, racks that make and name themselves, a sensor linked by one rep, Clear and Remove in place of Release, and the local install moved onto the same flow. The numbered slots and the WT901 Bluetooth sensor were removed. ({doc}`core/rack-screen`, {doc}`core/remote/access`)
 
 ## Where it actually stands
 
 **Built and running, local:** the data layer, the REST API, the real-time backbone, the rack screen, the room display, the coach tools, spreadsheet import, reports, and base station provisioning.
 
-**Built and running, remote:** k3s on the Dell with public HTTPS, a database per school, CI/CD with the demo school first, coach and athlete logins, login links, session links and virtual racks, and sensors set up from a phone, each with its own token.
+**Built and running, remote:** k3s on the Dell with public HTTPS, a database per school, CI/CD with the demo school first, coach and athlete logins, login links, session links and virtual racks, sensors set up from a phone, each with its own token, and a common login for shared rack tablets.
 
 **Still outstanding:**
 
@@ -164,8 +165,8 @@ Each sprint is one weekly report.
 - **Phase 17:** sensor mounts and firmware hardening (battery, an enclosure).
 - **Phase 18:** no full integration test pass.
 - **The local install's broker still allows anonymous connections.** Accepted on a closed network; online, only a sensor with its token can publish.
-- **Decided, not built:** shared racks online with a common login (spec 18), extra reps past the prescription not counting (spec 09), moving a program between a local install and the remote server (copy, then add-only merges).
-- **Leftover code to remove:** the WT901 Bluetooth path, and MQTT messages nothing listens to ({doc}`../handbook/reference/mqtt-topics`).
+- **Decided, not built:** extra reps past the prescription not counting (spec 09), moving a program between a local install and the remote server (copy, then add-only merges).
+- **Leftover code to remove:** MQTT messages nothing listens to ({doc}`../handbook/reference/mqtt-topics`).
 
 ## Who built what
 

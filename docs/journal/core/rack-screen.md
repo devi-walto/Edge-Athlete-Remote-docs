@@ -25,10 +25,10 @@ The tablet at each rack. The only screen an athlete actually touches, and the on
 |---|---|---|---|
 | Keeping reps safe mid-set | — | **the browser's own database (IndexedDB)**, cleared only after the server confirms | `react/src/db/repBuffer.js` |
 | How a sensor reaches the rack | Wi-Fi (MQTT), then Bluetooth too (WT901, through a program on the base station) | **MQTT sensors everywhere**, local and remote (since Oct 27) | {doc}`remote/sensors` |
-| Linking a sensor to a rack | a coach, on the coach's screens | **local:** a coach, in Room Layout or on the rack card · **remote:** the athlete's own sensor, attached on join | {doc}`remote/virtual-racks` |
+| Linking a sensor to a rack | a coach, on the coach's screens | **one rep with the bar**, from the tablet or from Room Layout (60 seconds); an athlete's own sensor is attached on join | {doc}`remote/virtual-racks` |
 | Who's lifting online | — | **the rack's owner**, on a virtual rack | {doc}`remote/virtual-racks` |
 | The athlete's plan | read once at check-in | **re-read after every set** | `RackScreen.jsx` |
-| Releasing a tablet | nothing could | **"no rack" means release** (Aug 12) | Room Layout |
+| Making and clearing a rack | a coach handed out numbered slots; "no rack" meant release (Aug 12) | **the tablet makes its own rack**; a coach can **Clear** or **Remove** it (Nov 16) | Room Layout |
 
 ## The problem
 
@@ -84,9 +84,9 @@ The cost is two copies of the same reps, and a real chance of mixing them up whe
 
 **Where I landed: MQTT sensors everywhere.** On a local install, a coach links a sensor to a rack in **Room Layout**, or from the **rack card in Session** while looking at it. Online, an athlete's own sensor attaches to their virtual rack when they join.
 
-:::{warning}
-**The Bluetooth code is still in the repo, unused:** `rack/rackAgent.js`, `rack/RackNodeSetup.jsx`, `/api/racks/{n}/sensor-health/`, the `/api/ble/…` routes, `services/ble_agent.py`, `scripts/hardware/wt901_rack_agent.py`, and `Node.acquisition_kind`. Don't build on it. It's leftover, to be removed.
+*Update, Nov 16 (spec 10): the Bluetooth code is gone.* The agent, its routes, the rack screen's health check and "controls are paused" screen, and the Bluetooth half of the rack setup were removed; old WT901 sensor rows stay in the database, switched off. Bluetooth may come back for the ESP32 sensor, and nothing removed makes that harder.
 
+:::{warning}
 One lesson from it is worth keeping: when sensor selection moved to the rack, the coach-side linking route was removed, and work written against it compiled and merged cleanly, then failed when someone pressed the button. A removed route fails at runtime, not at merge.
 :::
 
@@ -112,6 +112,25 @@ One lesson from it is worth keeping: when sensor selection moved to the rack, th
 
 **What it cost:** a meaningful null. "No rack number in the request" and "rack number deliberately empty" now have to be told apart.
 
+## Racks make themselves (spec 10)
+
+*Nov 12–16, 2026.*
+
+**The problem.** A rack was a numbered slot. A coach gave each tablet a number from a waiting list in Room Layout, typed in a sensor's ID, and released it when something went wrong. Online there were two more steps in front (a sign-in, a coach). Setting up a gym was a walk around the room with a laptop, and a tablet sent back to the list could get lost (Aug 12, above).
+
+**Try 1: keep the slots, make them friendlier.** A nicer waiting list, a pick-list for the sensor. **Why I moved on:** the coach was still the one who had to be at a screen for every tablet, and the number meant nothing to an athlete.
+
+**Where I landed: the tablet makes its own rack.** A fresh tablet opens on **Set up this rack**, takes the next free number and the name "Rack 3" (or what you type), and asks which sensor is on its bar. You pick it and do **one rep**: the sensor that counts it within 60 seconds is linked. A coach can run the same check from Room Layout and both screens count down together. Nobody types an ID, and nobody hands out a number.
+
+- **Clear and Remove replace Release.** *Clear* is for a tablet that is still there but stuck: the rack keeps its name, tablet and sensor. *Remove* is for a tablet that is gone: the rack leaves, its sensor is freed, and if the tablet ever returns it makes a new rack. Both end a set in progress as a false set, and the confirm says so.
+- **A sensor shows up by itself on a local install.** Its first pulse makes its row, replacing the old announce route. It is still a row and nothing else: no owner, no rack. Linking stays a deliberate act, now one rep.
+- **The same flow in both versions.** Online the tablet first signs in with the school's common login ({doc}`remote/access`); at the gym there's no sign-in. A gym tablet that is really a coach's has a small link, **This is a Coach Tablet**.
+- **The corner switch.** A tablet can show the rack screen or the room display and flip between them, asking first.
+- **Rack Wi-Fi.** The gym's Wi-Fi password lives on a card in Room Layout (every coach can see it, an administrator changes it), because the old local Room Layout page that held it was retired.
+- **The WT901 Bluetooth sensor is retired** (MQTT sensors everywhere since Oct 27). It went with the slot flow it lived in.
+
+**What it cost:** a gym that was already set up needed a migration so each tablet kept its number and got the name "Rack N", with sensor links kept. And the old numbering is gone for good: a rack's identity is its tablet.
+
 ## The freeze, and why it ended
 
 For most of the project, `react/src/rack/`, `react/src/db/repBuffer.js` and `react/src/device.js` were **frozen**: ship as-is, build alongside them. Several people were building against this behaviour at once while it was also the demo, and small "improvements" to a shared contract break things in ways that are hard to trace.
@@ -126,11 +145,12 @@ For most of the project, `react/src/rack/`, `react/src/db/repBuffer.js` and `rea
 - **A second rack screen for remote athletes.** Same screen ({doc}`remote/virtual-racks`).
 - **Bluetooth in the browser.** No secure context locally, no one to tap pair, no iPhone.
 - **Two kinds of sensor.** MQTT everywhere since Oct 27.
+- **Keeping the numbered slots.** Racks make themselves now (Nov 16).
 
 ## What it cost
 
 - **A tablet that dies mid-set loses that set.**
 - **Two copies of the same reps** (live and saved), easy to mix up in the code.
-- **Leftover Bluetooth code** that looks live and isn't.
+- **Old WT901 rows** that stay in the database, switched off.
 
 The kiosk decisions (why the local install isn't HTTPS, the trusted origin, kiosk vs incognito, a browser profile per role, three app manifests) are on {doc}`local/kiosk-screens`.

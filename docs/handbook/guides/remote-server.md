@@ -33,13 +33,15 @@ eactl list
 | read a school's logs | `eactl logs "Name" django -f` |
 
 ::::{dropdown} Add a school
-1. **Make it:** `eactl new "Lincoln High"`. It's live at its own address over HTTPS within a minute or two (the certificate takes the longest). `eactl status "Lincoln High"` shows when every part is up.
+1. **Make it:** `eactl new "Lincoln High"`. It's live at `<short name>.<your domain>` over HTTPS within a minute or two: the domain's wildcard record and wildcard certificate already cover it, so there's no DNS or certificate step. `eactl status "Lincoln High"` shows when every part is up.
 2. **Issue its setup code:** `eactl setup-code "Lincoln High"`. Send the code to the school's coach.
 3. **The coach claims it:** they open the school's address, type the code on the first-run screen, and make the first administrator login. Until then, nobody can do anything there.
 
 **A demo school** gets `--canary` so it's updated first on every deploy: `eactl new "Demo U" --canary`.
 
-**A new address** needs its DNS record first (see "Your domain" below), then `eactl init` with the subdomain added, or `--address`.
+**An address outside your domain** (`--address`) gets a certificate of its own, and needs its DNS record leading to the server first.
+
+**Moving a school to its address under the domain** (one made before the wildcard): `eactl move "Demo U"`. It answers at both addresses until you've checked the new one, then `eactl move "Demo U" --finish` retires the old one.
 ::::
 
 ::::{dropdown} Ship a release
@@ -91,7 +93,7 @@ eactl restore "Name"      # lists them, newest first, and asks which
 ::::{dropdown} A coach is locked out
 - **The only administrator lost their login:** `eactl make-admin "Name" <username>` makes an existing login an administrator again. Add `--reactivate` if it was switched off. It never makes a login or sets a password.
 - **A coach forgot their password:** any administrator resets it from the coach screens.
-- **An athlete forgot theirs:** their coach sends a new login link. Nothing to do on the server.
+- **An athlete forgot theirs:** their coach sends a new login link (**Send new link** on their roster row: copy it, or email it). Nothing to do on the server.
 ::::
 
 ::::{dropdown} Remove a school
@@ -139,24 +141,25 @@ Check first that the connection has its own public address (no CGNAT): the addre
 ::::
 
 ::::{dropdown} 3. Your domain
-At your domain provider (Porkbun today). None of this is done for you:
+Bought anywhere; its DNS (the address book that turns names into the server's address) is on **Cloudflare's free plan**, because the server edits it by itself: the address updater when the home address changes, and the temporary proof record Let's Encrypt needs before it issues **one wildcard certificate for every school**. None of this is done for you:
 
-1. The domain uses the provider's own nameservers.
-2. Create an API key pair in the provider's account settings.
-3. Turn on API access for the domain. It's a per-domain switch, off by default.
-4. Add an **A record for each subdomain** (`demo`, `test`, …) pointing at the server's public address.
-5. Store the API keys on the server, typed by hand, never saved in a file:
+1. Add the domain to Cloudflare, then switch its **nameservers** at the registrar to Cloudflare's two. Wait for **Active**.
+2. **Delete the records Cloudflare copied in** from the old DNS host (parking A, AAAA, CNAME). The address updater makes the two the server needs (the bare domain and `*`) on its first run.
+3. **Make an API token**: My Profile → API Tokens → "Edit zone DNS" template; **Zone · DNS · Edit** and **Zone · Zone · Read**, on **this one zone** only.
+4. Store it on the server, typed by hand, never saved in a file. Two copies of the same token (cert-manager only reads keys from its own namespace):
 
    ```bash
    kubectl create namespace ddns
-   read -rs PORKBUN_API_KEY; read -rs PORKBUN_SECRET_KEY
-   kubectl -n ddns create secret generic porkbun-api \
-     --from-literal=PORKBUN_API_KEY="$PORKBUN_API_KEY" \
-     --from-literal=PORKBUN_SECRET_KEY="$PORKBUN_SECRET_KEY"
-   unset PORKBUN_API_KEY PORKBUN_SECRET_KEY
+   kubectl create namespace cert-manager   # "already exists" is fine
+   read -rs CF_API_TOKEN
+   kubectl -n ddns create secret generic cloudflare-api --from-literal=api-token="$CF_API_TOKEN"
+   kubectl -n cert-manager create secret generic cloudflare-api --from-literal=api-token="$CF_API_TOKEN"
+   unset CF_API_TOKEN
    ```
 
-From then on, the DNS updater keeps every record pointed at the server when the home address changes.
+Leave **proxy off** ("DNS only", the grey cloud): visitors then reach the server directly, so the app sees each visitor's real address (the sign-in limit needs it), the certificate is the server's own, and live updates aren't cut by Cloudflare. The address updater keeps it off.
+
+An older domain at Porkbun can keep its own address updater while schools move off it: see `scripts/remote/README.md`, item 5.
 ::::
 
 ::::{dropdown} 4. The server's two secrets
@@ -184,6 +187,20 @@ kubectl -n edge-athlete create secret generic postgres-admin \
 ```
 ::::
 
+::::{dropdown} Optional: email
+Schools can email login links, and their requests are emailed to you. It's off until a school has the service's key and settings. Verify your app domain at the service (Resend today), make a key that can only send, and store it on the server:
+
+```bash
+read -rs EMAIL_API_KEY
+kubectl -n edge-athlete create secret generic email-api --from-literal=api-key="$EMAIL_API_KEY"
+unset EMAIL_API_KEY
+```
+
+`eactl init` (the next step) asks for the from address and your address for schools' requests. If you already have schools, run `eactl update --all` afterwards, **outside training hours**: it restarts each school's django, which ends open sets. Then `eactl test-email "Demo U"` sends a test.
+
+Releases never change a school's email. After changing the key or a setting, run `eactl update --all` yourself (and update held schools by name). Replacing the key, turning email off and moving to Amazon SES: see `scripts/remote/README.md`, "Email".
+::::
+
 ::::{dropdown} 5. Get the code there, and eactl
 From your laptop:
 
@@ -192,7 +209,7 @@ scp scripts/remote/bootstrap.sh <you>@<server>:/tmp/
 ssh -t <you>@<server> 'sudo bash /tmp/bootstrap.sh'
 ```
 
-The first run prints **this server's own public key** and waits. Add it on GitHub (the repo → **Settings → Deploy keys → Add deploy key**) with **"Allow write access" unchecked**, then press Enter. It clones the code to `/srv/edge-athlete/Edge-Athlete-Remote`, installs the hourly self-update, and hands off to `eactl init`, which asks for your domain, email and subdomains.
+The first run prints **this server's own public key** and waits. Add it on GitHub (the repo → **Settings → Deploy keys → Add deploy key**) with **"Allow write access" unchecked**, then press Enter. It clones the code to `/srv/edge-athlete/Edge-Athlete-Remote`, installs the hourly self-update, and hands off to `eactl init`, which asks for your domains and email addresses.
 
 `-t` on the `ssh` matters: without a terminal there's nothing to wait on, so it prints the key and stops.
 ::::
@@ -200,7 +217,7 @@ The first run prints **this server's own public key** and waits. Add it on GitHu
 ::::{dropdown} 6. The server-wide pieces
 ```bash
 eactl check            # is the cluster answering?
-eactl apply-cluster    # cert-manager, Let's Encrypt, Traefik settings, the hairpin rule, the DNS updater
+eactl apply-cluster    # cert-manager, Let's Encrypt, the wildcard certificate, Traefik settings, the hairpin rule, the address updater, the holding page
 eactl apply-db         # the shared Postgres
 ```
 

@@ -19,7 +19,16 @@ Full detail in {doc}`database-tables`; the reasoning in {doc}`database-tables`.
 ## The permission rule
 
 **Anything a rack tablet must do is open. Anything that changes the plan or the room
-needs a coach login.** 21 routes open and 41 need a coach's login (counted October 7, 2026; the eight sign-in and coach-login routes below are counted separately). Until October 7, nine of those 41, the Room Layout routes, needed an administrator. They now take any coach, because a coach has to be able to help set a room up; the administrator flag guards managing coach logins and nothing else.
+needs a coach login.** That's the local install. Online, almost nothing is open; each table's Access column says who may call a route on each.
+
+Of the **120 routes** (counted Dec 9, 2026 from the tables below, which `docs/refresh-routes.py` builds from each view's permissions):
+
+- **35 are open on a local install.** 28 of them are what a rack tablet or the room display needs; online they take a login (a coach, the rack's own athlete, or the common login). The other 7 are open everywhere: sign-in, renewal, first-run setup, the two login-link routes, health and system info.
+- **65 need a coach's login** on both installs, 6 of them an administrator's.
+- **2 take any signed-in login:** "who am I" and changing your own password.
+- **18 exist only online:** 9 for athletes, 8 for coaches (2 of them administrators), and 1 open, a sensor claiming itself with its code.
+
+Until October 7, 2026, the Room Layout routes needed an administrator. They now take any coach, because a coach has to be able to help set a room up. The administrator flag guards managing coach logins, the common login's password, the Wi-Fi password and the school's subscription and usage requests, nothing else.
 
 **What forced it.** A rack tablet is a kiosk. It boots unattended into full-screen
 mode, nobody signs in to it, and there is no keyboard in front of a squat rack. But it
@@ -56,6 +65,7 @@ athlete login could exist.
 | Administrator | active, has a coach profile, and Django's staff flag is on |
 | Coach | active and has a coach profile |
 | Athlete | active and attached to an athlete record (`Athlete.user`) |
+| Common | active and attached to the school's common login (`CommonLogin.user`): the one login every rack tablet and TV online shares (spec 18). On top of each route's online rule, a second rule says what it may do: the rack and set routes only for racks its own device made, and read-only the running session, statuses, an athlete's day (someone in the session) and the room display. Refused everywhere else |
 | None | anything else: **refused everywhere, including at sign-in** |
 
 Every permission class asks that one function. `IsCoach` kept its name on purpose: 43
@@ -63,8 +73,8 @@ routes already used it, and its meaning became the one the name always claimed. 
 and "who am I" report the role, so a screen knows who it is talking to before it asks
 for anything.
 
-- **Refused by default.** A login attached to nothing, or to both a coach profile and
-  an athlete record, gets nothing. That is the safe answer to a half-made account, and
+- **Refused by default.** A login attached to nothing, or to more than one of a coach
+  profile, an athlete record and the common login, gets nothing. That is the safe answer to a half-made account, and
   to any new kind of login nobody has planned for yet.
 - **Archiving an athlete switches their login off**, and bringing them back switches it
   on. The rule lives on the athlete record's own save step, not in the archive route, so
@@ -99,10 +109,11 @@ for anything.
 
 ## Signing in, and coach logins
 
-These eight routes are not in the generated tables further down, because they live in
-the project's own `urls.py` (`django/basestation_config/urls.py`) beside sign-in, not
-in the app's. They came with the coach-accounts work, written by Braydon and brought
-into this repository in October 2026.
+These routes live in the project's own `urls.py` (`django/basestation_config/urls.py`)
+beside sign-in, not in the app's. The generated table under "Signing in and accounts"
+further down lists them too, with the two athlete login-link routes added since; this
+table is the story of the first eight. They came with the coach-accounts work, written
+by Braydon and brought into this repository in October 2026.
 
 | Route | Methods | Access | What it does |
 |---|---|---|---|
@@ -117,7 +128,11 @@ into this repository in October 2026.
 | `/api/coaches/{id}/reset/` | `POST` | 🔒 administrator | A new temporary password for that coach |
 
 `POST` to sign-in, setup and password is limited by the web server to ten attempts a
-minute from one address.
+minute from one address. That's the local install's nginx. Online there is no nginx in
+front, so Django counts **wrong** attempts itself (`coach_auth.py`): a sign-in is refused
+for a minute after 10 wrong passwords for one username, or 60 from one address; a setup
+code, login link or sensor code after 10 wrong tries from one address. The counts live
+in Postgres, so all of a school's web workers share them.
 
 **What forced it.** There was one login, `coach` / `coachpass`, typed into the form
 for you. On a gym's closed Wi-Fi that was an accepted shortcut. On a server on the
@@ -128,7 +143,8 @@ internet it is an open door.
 - **A new installation is claimed with a one-time code that only the machine prints.**
   Reaching the website is not enough to own it.
 - **One coach role, and one administrator flag.** Every coach can do everything in the
-  workspace. The flag does exactly one thing: it lets a coach manage coach logins.
+  workspace. The flag did exactly one thing: it let a coach manage coach logins. (Online
+  it has since gained a few more; see "The permission rule" above.)
 - **A temporary password opens the change-password route and nothing else.** While a
   change is due, every coach route answers `403` with `code: password_change_required`.
   It is `403` and never `401` on purpose: the screens treat `401` as "your login is
@@ -148,20 +164,24 @@ internet it is an open door.
   many logins as the finder likes.
 - **Letting the first visitor become the administrator.** That is a race a student
   can win.
-- **Email password recovery.** It means collecting email addresses and sending mail
-  from a box that is often offline. An administrator resets a coach's password and
-  hands them a temporary one.
+- **Email password recovery for coaches.** It means collecting email addresses and
+  sending mail from a box that is often offline. An administrator resets a coach's
+  password and hands them a temporary one. That's still how it works. Athletes came
+  later and work differently: a coach gives each one a **login link** (used once, good
+  for 3 days), copied or, online, emailed from the roster (see "Signing in and
+  accounts" below and {doc}`../../journal/core/remote/access`).
 
 **What it cost.**
 
 - **A box whose only administrator forgets their password needs someone at the
   machine.** There is no way round that from the website, and there is not meant to be.
 - **For a moment, two people know a new coach's password.** It is temporary and it is
-  locked to the change-password form, but it does not expire. One-time login codes
-  that expire are planned to replace it.
-- **Room Layout still needs an administrator.** Assigning tablets to racks and linking
-  sensors were locked to the old staff flag before any of this existed. With more than
-  one coach that is wrong, and it is being opened to every coach.
+  locked to the change-password form, but it still does not expire. Expiring one-time
+  links exist for athletes only; coaches still get a temporary password.
+- **Room Layout needed an administrator at first.** Assigning tablets to racks and
+  linking sensors were locked to the old staff flag before any of this existed. With
+  more than one coach that was wrong, so on October 7, 2026 it was opened to every
+  coach (see "The permission rule" above).
 
 ## One path through authentication
 
@@ -194,7 +214,7 @@ it matches what is actually wired up.
 
 Health, and the settings an operator changes before a real gym uses the box.
 
-:::::{dropdown} 4 routes
+:::::{dropdown} 6 routes
 
 <!-- routes:system:start -->
 | Route | Methods | Access | What it does | Handler |
@@ -202,7 +222,9 @@ Health, and the settings an operator changes before a real gym uses the box.
 | `/api/health/` | `GET` | open | 200 when the app can serve and the database answers, 503 when it cannot | `health` |
 | `/api/system/info/` | `GET` | open | Which kind of installation this is, and which build | `system_info` |
 | `/api/system/status/` | `GET` | 🔒 coach | Coach-only | `system_status` |
-| `/api/system/wifi-password/` | `POST` | 🔒 coach | Queue a Wi-Fi password change for the host agent to apply | `change_wifi_password` |
+| `/api/system/wifi-password/` | `POST` | 🔒 administrator | Queue a Wi-Fi password change for the host agent to apply | `change_wifi_password` |
+| `/api/system/wifi/` | `GET` | 🔒 coach | Room Layout's Rack Wi-Fi card: the network's name and whether its password is still the default (None when this machine can't tell) | `rack_wifi_info` |
+| `/api/system/wifi/password/` | `GET` | 🔒 coach | Show: the Wi-Fi password, for a coach joining a new device | `rack_wifi_show` |
 <!-- routes:system:end -->
 
 :::::
@@ -220,33 +242,28 @@ the outage you built it for.
 
 Rack screens, and the sensors on them.
 
-:::::{dropdown} 22 routes
+:::::{dropdown} 17 routes
 
 <!-- routes:the-room:start -->
 | Route | Methods | Access | What it does | Handler |
 |---|---|---|---|---|
-| `/api/racks/register/` | `POST` | local: open · online: refused | A rack tablet announces itself | `rack_register` |
-| `/api/racks/racknumber/` | `GET` | local: open · online: refused | A waiting tablet asks "which rack am I?" Returns its rack_number (empty until a coach assigns it) | `rack_racknumber` |
-| `/api/racks/unassigned/` | `GET` | 🔒 coach | Coach-only: list every tablet still waiting for a rack (rack_number empty) | `racks_unassigned` |
-| `/api/racks/node-assignment/` | `PUT` | 🔒 coach | Select this physical rack's registered node | `rack_node_assignment` |
-| `/api/racks/release-all/` | `POST` | 🔒 coach | Coach-only: force-clear EVERY rack in one go — the end-of-session reset | `racks_release_all` |
-| `/api/racks/<int:rack_number>/node/` | `DELETE` | 🔒 coach | Coach-only: take whatever sensor is on this rack OFF it | `rack_node_unlink` |
-| `/api/ble/scans/` | `POST` | 🔒 coach | — | `ble_scans` |
-| `/api/ble/verifications/` | `POST` | 🔒 coach | — | `ble_verifications` |
-| `/api/racks/<int:rack_number>/ble-selection/` | `PUT` | 🔒 coach | — | `rack_ble_selection` |
-| `/api/racks/<int:rack_number>/sensor-health/` | `GET` | local: open · online: coach, or the rack's own athlete | — | `rack_sensor_health` |
-| `/api/racks/<int:rack_number>/state/` | `GET,PATCH` | local: open · online: coach, or the rack's own athlete | Read the authoritative rack mirror or apply one fenced state transition | `rack_state` |
-| `/api/racks/<int:rack_number>/controller/acquire/` | `POST` | local: open · online: coach, or the rack's own athlete | Claim or renew ownership after validating the physical rack identity | `rack_controller_acquire` |
-| `/api/racks/<int:rack_number>/controller/heartbeat/` | `POST` | local: open · online: coach, or the rack's own athlete | Extend the current lease using server time; heartbeats are not visible events | `rack_controller_heartbeat` |
-| `/api/racks/<int:rack_number>/controller/release/` | `POST` | local: open · online: coach, or the rack's own athlete | Release a quiet rack without allowing an open set to lose its owner | `rack_controller_release` |
-| `/api/racks/<int:rack_number>/checkin/` | `POST` | local: open · online: coach, or the rack's own athlete | Record that an athlete signed in at this rack (Phase 11 Step 2) | `rack_checkin` |
-| `/api/racks/<int:rack_number>/checkins/` | `GET` | local: open · online: coach, or the rack's own athlete | The rack's HOT LIST: athletes this rack currently 'owns' — those whose NEWEST check-in this session is this rack | `rack_checkins` |
+| `/api/racks/` | `GET` | local: open · online: coach | Room Layout's rack cards: every rack a tablet made, with its name, whether its tablet is live (and when it was last heard), its sensor, who is checked in there, a pairing in progress, and online the device signed in on it (for Sign out) | `rack_list` |
+| `/api/racks/mine/` | `GET,POST,DELETE` | local: open · online: refused; tablets: its own rack setup | GET: this device's rack, or none yet with the name it would be given | `my_rack` |
+| `/api/racks/<int:rack_number>/name/` | `PATCH` | local: open · online: coach; tablets: own racks | Rename a rack { name }: a coach from Room Layout, or the rack's own tablet | `rack_name` |
+| `/api/racks/<int:rack_number>/clear/` | `POST` | 🔒 coach | Clear a stuck rack: it keeps its name, tablet and sensor; a set in progress ends as a false set | `rack_clear` |
+| `/api/racks/<int:rack_number>/remove/` | `POST` | 🔒 coach | Remove a rack whose tablet is gone: it leaves the list and its sensor is freed; a set in progress ends as a false set | `rack_remove_for_good` |
+| `/api/racks/<int:rack_number>/sensor/` | `DELETE` | 🔒 coach | Room Layout's Unlink (the school sensors list): take the sensor off this rack, which then needs one; the sensor can be linked anywhere with one rep | `rack_sensor_unlink` |
+| `/api/racks/<int:rack_number>/sensors/` | `GET` | local: open · online: coach; tablets: own racks | The sensors this rack may take (its own, free ones, a quiet tablet's with no set open), and the pairing in progress if there is one | `rack_sensors` |
+| `/api/racks/<int:rack_number>/pairing/` | `POST,DELETE` | local: open · online: coach; tablets: own racks | POST {node_id}: start the 60-second wait for one rep from that sensor | `rack_pairing` |
+| `/api/racks/<int:rack_number>/pairing/confirm/` | `POST` | local: open · online: coach; tablets: own racks | {node_id}: the rep came | `rack_pairing_confirm` |
+| `/api/racks/<int:rack_number>/state/` | `GET,PATCH` | local: open · online: coach, or the rack's own athlete; tablets: own racks | Read the authoritative rack mirror or apply one fenced state transition | `rack_state` |
+| `/api/racks/<int:rack_number>/controller/acquire/` | `POST` | local: open · online: coach, or the rack's own athlete; tablets: own racks | Claim or renew ownership after validating the physical rack identity | `rack_controller_acquire` |
+| `/api/racks/<int:rack_number>/controller/heartbeat/` | `POST` | local: open · online: coach, or the rack's own athlete; tablets: own racks | Extend the current lease using server time; heartbeats are not visible events | `rack_controller_heartbeat` |
+| `/api/racks/<int:rack_number>/controller/release/` | `POST` | local: open · online: coach, or the rack's own athlete; tablets: own racks | Release a quiet rack without allowing an open set to lose its owner | `rack_controller_release` |
+| `/api/racks/<int:rack_number>/checkin/` | `POST` | local: open · online: coach, or the rack's own athlete; tablets: own racks | Record that an athlete signed in at this rack (Phase 11 Step 2) | `rack_checkin` |
+| `/api/racks/<int:rack_number>/checkins/` | `GET` | local: open · online: coach, or the rack's own athlete; tablets: own racks | The rack's HOT LIST: athletes this rack currently 'owns' — those whose NEWEST check-in this session is this rack | `rack_checkins` |
 | `/api/racks/<int:rack_number>/nfc-tap/` | `POST` | local: open · online: refused | Consume one NFC tap and resolve it to an athlete in the active session | `rack_nfc_tap` |
-| `/api/racks/<int:rack_number>/` | `DELETE` | 🔒 coach | Coach-only: FORCE-CLEAR a rack so a fresh screen can take it over | `rack_remove` |
 | `/api/nodes/` | `GET` | local: open · online: coach | Open: list every sensor node and its latest status | `nodes_list` |
-| `/api/nodes/register/` | `POST` | local: open · online: coach | A sensor announces itself | `node_register` |
-| `/api/nodes/<str:node_id>/acquisition-kind/` | `PUT` | 🔒 coach | Provision the transport trusted to supply one registered node's health | `node_acquisition_kind` |
-| `/api/racks/<str:device_id>/` | `PATCH` | 🔒 coach | Coach-only: give a waiting tablet its rack number, or release it | `rack_assign` |
 <!-- routes:the-room:end -->
 
 :::::
@@ -261,15 +278,17 @@ never return to that list. See the deadlock in {doc}`../../journal/core/rack-scr
 
 Athletes, the groups they train in, and the staff who run those groups.
 
-:::::{dropdown} 10 routes
+:::::{dropdown} 12 routes
 
 <!-- routes:people:start -->
 | Route | Methods | Access | What it does | Handler |
 |---|---|---|---|---|
 | `/api/athletes/` | `GET,POST` | local: open · online: coach | GET: list lifters (open) | `athletes_view` |
 | `/api/athletes/<int:athlete_id>/` | `GET,PATCH,DELETE` | 🔒 coach | Coach-only: read or update one lifter | `athlete_detail` |
-| `/api/athletes/<int:athlete_id>/login-link/` | `POST,DELETE` | 🔒 coach | POST: make a new link for this athlete | `athlete_login_link` |
+| `/api/athletes/<int:athlete_id>/login-link/` | `GET,POST,DELETE` | 🔒 coach | GET: why a new link can't be made, so the row can say it before anyone presses | `athlete_login_link` |
+| `/api/athletes/<int:athlete_id>/login-link/send/` | `POST` | 🔒 coach | Email a link to the address typed | `athlete_login_link_send` |
 | `/api/athletes/<int:athlete_id>/login/` | `DELETE` | 🔒 coach | Remove this athlete's login | `athlete_login` |
+| `/api/athletes/<int:athlete_id>/email/` | `PUT` | remote only · 🔒 coach | Keep, change or clear an athlete's email, sending nothing (spec 13b, Devin 2026-11-29) | `athlete_email` |
 | `/api/athletes/<int:athlete_id>/sensors/<str:node_id>/` | `DELETE` | remote only · 🔒 coach | Remove an athlete's sensor (lost, stolen, or passed on) | `athlete_sensor` |
 | `/api/training-groups/` | `GET,POST` | 🔒 coach | Coach-only: list or create TrainingGroups | `training_groups_view` |
 | `/api/training-groups/<int:group_id>/athletes/` | `GET,POST,DELETE` | 🔒 coach | Coach-only: who is in this TrainingGroup | `training_group_athletes_view` |
@@ -299,7 +318,7 @@ The shared vocabulary plans are written in.
 
 Reusable training a coach designs once.
 
-:::::{dropdown} 7 routes
+:::::{dropdown} 8 routes
 
 <!-- routes:templates:start -->
 | Route | Methods | Access | What it does | Handler |
@@ -310,6 +329,7 @@ Reusable training a coach designs once.
 | `/api/training-blocks/<int:block_id>/workout-order/` | `PUT` | 🔒 coach | Coach-only: set the order of the days in a template | `training_block_workout_order` |
 | `/api/training-blocks/<int:block_id>/workouts/<int:workout_id>/` | `PATCH,DELETE` | 🔒 coach | Coach-only: rename or remove one day in a template | `training_block_workout_detail` |
 | `/api/training-blocks/<int:block_id>/workouts/<int:workout_id>/exercise-order/` | `PUT` | 🔒 coach | Coach-only: set the order of the movements inside one template day | `training_block_exercise_order` |
+| `/api/training-blocks/<int:block_id>/workouts/<int:workout_id>/exercises/` | `POST` | 🔒 coach | Coach-only: add one movement to the end of a template day | `training_block_exercises_view` |
 | `/api/training-blocks/<int:block_id>/workouts/<int:workout_id>/exercises/<int:exercise_id>/` | `PATCH,DELETE` | 🔒 coach | Coach-only: change or remove one prescribed movement in a template day | `training_block_exercise_detail` |
 <!-- routes:templates:end -->
 
@@ -317,18 +337,29 @@ Reusable training a coach designs once.
 
 ## Programs and the calendar
 
-A template placed in time, and the slots it generates.
+Creating a Training Program makes an editable plan for one Training Group. Previewing its
+schedule writes nothing. Confirming the schedule creates Calendar slots; setting up a slot
+creates its Training Session and roster. Starting that Session is a separate request.
 
-:::::{dropdown} 5 routes
+:::::{dropdown} 14 routes
 
 <!-- routes:programs-and-the-calendar:start -->
 | Route | Methods | Access | What it does | Handler |
 |---|---|---|---|---|
 | `/api/training-programs/` | `GET,POST` | 🔒 coach | Coach-only: a template DEPLOYED for a TrainingGroup, starting on a date | `training_programs_view` |
+| `/api/training-programs/<int:program_id>/` | `GET,PATCH` | 🔒 coach | Coach-only: read one program, or change its name, group, planned start or end date | `training_program_detail` |
+| `/api/training-programs/<int:program_id>/schedule/` | `POST` | 🔒 coach | Coach-only: put a program's days on the calendar (spec 14 Phase 2) | `training_program_schedule` |
+| `/api/training-programs/<int:program_id>/schedule-preview/` | `GET` | 🔒 coach | Coach-only, changes nothing: the dates scheduling would give this program, and for each date another program already holds, who (spec 14 Phase 3) | `training_program_schedule_preview` |
+| `/api/training-programs/<int:program_id>/workouts/` | `GET,POST` | 🔒 coach | Coach-only: a program's days; POST adds one, with its movements, in one call | `training_program_workouts_view` |
+| `/api/training-programs/<int:program_id>/workout-order/` | `PUT` | 🔒 coach | Coach-only: set the order of a program's days (the whole list) | `training_program_workout_order` |
+| `/api/training-programs/<int:program_id>/workouts/<int:workout_id>/` | `PATCH,DELETE` | 🔒 coach | Coach-only: rename or remove one day of a program | `training_program_workout_detail` |
+| `/api/training-programs/<int:program_id>/workouts/<int:workout_id>/exercise-order/` | `PUT` | 🔒 coach | Coach-only: set the order of the movements inside one program day | `training_program_exercise_order` |
+| `/api/training-programs/<int:program_id>/workouts/<int:workout_id>/exercises/` | `POST` | 🔒 coach | Coach-only: add one movement to the end of a program day | `training_program_exercises_view` |
+| `/api/training-programs/<int:program_id>/workouts/<int:workout_id>/exercises/<int:exercise_id>/` | `PATCH,DELETE` | 🔒 coach | Coach-only: change or remove one movement in a program day | `training_program_exercise_detail` |
 | `/api/training-programs/<int:program_id>/promote/` | `POST` | 🔒 coach | Coach-only: turn this program into a new reusable TrainingBlock | `training_program_promote` |
 | `/api/scheduled-sessions/` | `GET` | 🔒 coach | Coach-only: the calendar — planned training slots | `scheduled_sessions_view` |
-| `/api/scheduled-sessions/<int:slot_id>/` | `GET,PATCH` | 🔒 coach | Coach-only: read a slot, or MOVE it to another date | `scheduled_session_detail` |
-| `/api/scheduled-sessions/<int:slot_id>/session/` | `POST` | 🔒 coach | Coach-only: turn a planned slot into a real training session | `scheduled_session_create_session` |
+| `/api/scheduled-sessions/<int:slot_id>/` | `GET,PATCH` | 🔒 coach | Coach-only: read a Calendar entry or correct its name and scheduled date | `scheduled_session_detail` |
+| `/api/scheduled-sessions/<int:slot_id>/session/` | `POST,DELETE` | 🔒 coach | Coach-only: set up a planned slot, or undo an unstarted setup | `scheduled_session_create_session` |
 <!-- routes:programs-and-the-calendar:end -->
 
 :::::
@@ -337,17 +368,20 @@ A template placed in time, and the slots it generates.
 
 The live session, and the room's current picture.
 
-:::::{dropdown} 9 routes
+:::::{dropdown} 12 routes
 
 <!-- routes:running-a-training-day:start -->
 | Route | Methods | Access | What it does | Handler |
 |---|---|---|---|---|
-| `/api/room-state/` | `GET` | local: open · online: coach | The live picture of the room, for the wall display and the coach tablet | `room_state` |
+| `/api/room-state/` | `GET` | local: open · online: coach, or an athlete on the running session (read only); tablets: read | The live picture of the room, for the wall display and the coach tablet | `room_state` |
 | `/api/sessions/` | `POST` | 🔒 coach | Coach-only: start a training session | `sessions_view` |
-| `/api/sessions/active/` | `GET` | local: open · online: anyone signed in | The rack tablet's ONE startup fetch (open, no login) | `sessions_active` |
-| `/api/sessions/active/athlete/<int:athlete_id>/progress/` | `GET` | local: open · online: coach, or the athlete asked about | The rack's athlete DAY-VIEW (open, no login) | `athlete_progress` |
-| `/api/sessions/active/status/` | `GET` | local: open · online: anyone signed in | Room state for the active session: each athlete's live status + since-when | `session_status` |
+| `/api/sessions/active/` | `GET` | local: open · online: anyone signed in; tablets: read | The rack tablet's ONE startup fetch (open, no login) | `sessions_active` |
+| `/api/sessions/active/athlete/<int:athlete_id>/progress/` | `GET` | local: open · online: coach, or the athlete asked about; tablets: read | The rack's athlete DAY-VIEW (open, no login) | `athlete_progress` |
+| `/api/sessions/active/status/` | `GET` | local: open · online: anyone signed in; tablets: read | Room state for the active session: each athlete's live status + since-when | `session_status` |
+| `/api/sessions/active/check-in-list/` | `GET` | local: open · online: anyone signed in; tablets: read | The rack's check-in list, without plans, exercises or reference weights | `session_check_in_list` |
+| `/api/sessions/active/id/` | `GET` | local: open · online: anyone signed in; tablets: read | The running room's session id, or null, for the online rack's ended check | `active_session_id` |
 | `/api/sessions/<int:session_id>/` | `PATCH` | 🔒 coach | Coach-only: update a session | `session_detail` |
+| `/api/sessions/<int:session_id>/name/` | `PATCH` | 🔒 coach | Rename a staged or running session without going through the end-day action | `session_name` |
 | `/api/sessions/<int:session_id>/join/` | `POST` | remote only · athlete | Join a session online: get your own rack, checked in, with your own sensor on it | `session_join` |
 | `/api/sessions/<int:session_id>/participation/` | `GET,POST,DELETE` | 🔒 coach | Coach-only: which TrainingGroups are training in this session, and what they're doing | `session_participation_view` |
 | `/api/sessions/<int:session_id>/start/` | `POST` | 🔒 coach | Coach-only: start a session that was created ahead of time | `session_start` |
@@ -359,7 +393,7 @@ The live session, and the room's current picture.
 
 Sets, reps, prescriptions, maxes, and everything derived from them.
 
-:::::{dropdown} 9 routes
+:::::{dropdown} 11 routes
 
 <!-- routes:performed-work:start -->
 | Route | Methods | Access | What it does | Handler |
@@ -369,10 +403,12 @@ Sets, reps, prescriptions, maxes, and everything derived from them.
 | `/api/reports/<int:report_id>/` | `GET` | 🔒 coach | Coach-only: one finished day in full | `report_detail_view` |
 | `/api/reports/<int:report_id>/pdf/` | `GET` | 🔒 coach | Coach-only: the same finished day, as a printable PDF | `report_pdf_view` |
 | `/api/reference-maxes/` | `POST` | 🔒 coach | Coach-only: record what athletes can currently lift | `reference_maxes_view` |
-| `/api/sets/` | `POST` | local: open · online: coach, or the rack's own athlete | Start a set: create the empty set record when an athlete begins, so the finish endpoint has something to fill in | `set_create` |
-| `/api/sets/<int:set_id>/complete/` | `POST` | local: open · online: coach, or the rack's own athlete | Save a finished set | `set_complete` |
+| `/api/sets/` | `POST` | local: open · online: coach, or the rack's own athlete; tablets: own racks | Start a set: create the empty set record when an athlete begins, so the finish endpoint has something to fill in | `set_create` |
+| `/api/sets/<int:set_id>/complete/` | `POST` | local: open · online: coach, or the rack's own athlete; tablets: own racks | Save a finished set | `set_complete` |
+| `/api/sets/<int:set_id>/reopen/` | `POST` | local: open · online: coach, or the rack's own athlete; tablets: own racks | Back to set (spec 11 Phase 12): put a set just ended back to lifting, exactly as it was, so an athlete who pressed End Set by accident can keep lifting, adjust it, call it a false set or swap the side, then End Set again | `set_reopen` |
 | `/api/analytics/session/<int:session_id>/` | `GET` | 🔒 coach | Coach-only: a quick summary of one session — how many sets and reps total, and each athlete's average velocity | `analytics_session` |
 | `/api/analytics/athlete/<int:athlete_id>/` | `GET` | 🔒 coach | Coach-only: everything the athlete and history tabs need (P13) | `analytics_athlete` |
+| `/api/analytics/history/` | `GET` | 🔒 coach | Coach-only: the current Training Group roster and its recent set history | `analytics_group_history` |
 <!-- routes:performed-work:end -->
 
 :::::
@@ -387,6 +423,136 @@ path; the server's message subscriber ignores rep topics entirely (see
 **Why that matters as a rule:** the database can never hold a half-written set. Either
 the whole set landed or none of it did. Anything adding a per-rep write path is
 fighting the design in {doc}`../../journal/core/rack-screen`, not extending it.
+
+### Which reps count, and a set with no sensor (spec 11)
+
+Every rep the sensor sent is saved. The server marks each one `counts` (true or false) and, when false, a
+`count_reason`: `too_slow` (mean speed under 0.12 m/s, so picking the board up never counts and never uses
+up a planned rep) or `past_plan` (past the reps planned for that athlete and movement). The set's
+`reps_completed`, `avg_velocity` and `peak_velocity` are worked out from the counted reps, not taken from
+the body. With no planned reps (a Quick Training Session) nothing is capped. The rule is
+`services/rep_counting.py`; `rack_state` answers it live for each rep as the tablet reports it.
+
+`POST /api/sets/` started from a rack (`rack_number`) never depends on the sensor: none, switched off
+or live, the set starts and the rack listens (the rack's controller pass is still required). When nothing was measured the rack sends `sets/<id>/complete/` with the
+typed `reps_completed`, an optional `weight_lbs` and no `reps` list: the set saves with no velocities. It
+counts in sets and reps done, never as a personal record, a best to beat, or the room's fastest
+(`services/measured_sets.py`: a set was measured when it has an average speed). `set_complete` finds a
+sensorless set's rack as the one it is the current set of.
+
+`GET /api/room-state/` is also readable, online, by an athlete on the running session (the room display on
+their phone); never by another athlete, never with `?details=true`, and never to write.
+
+### The same tablet in two tabs: Use this tab (spec 11 Phase 7)
+
+`POST /api/racks/{n}/controller/acquire/` takes one more optional field, `take_over` (true or false,
+default false), beside `recover`. A rack's own tablet with the rack open in a second tab is refused
+`409 rack_controller_busy` as before, and the answer now says `"held_by_this_device": true`. With
+`"take_over": true` that tablet takes the rack: a new `controller_epoch`, an open set carries on in this
+tab untouched, and the old tab's next heartbeat or command is refused `409 rack_controller_stale`, also
+with `"held_by_this_device": true` while the new tab holds the rack. Any other device is refused as before
+(`409 rack_screen_not_assigned` on a local install, `403` for another tablet's common-login sign-in). The
+field is left out, never false, when it doesn't apply. An online athlete's own rack ignores `take_over`:
+their newest tab always takes it.
+
+### Which reps count, set by the coach, and warm-up sets (spec 14 Phase 8)
+
+A block's movement and a program's movement carry five more fields (and `each_side`, below), all empty by default (every rep
+counts, no warm-up):
+
+| Field | What it is |
+|---|---|
+| `count_from`, `count_to` | The first and last rep that count, by the plan's rep numbers: `4`, `6` on 8 reps means reps 4–6. Both empty (every rep counts) or 1 ≤ from ≤ to ≤ `reps`. A range over every rep is stored empty. Replaced `count_last` (migration 0038 turned "the last N of R" into R−N+1 … R) |
+| `warmup_sets`, `warmup_reps`, `warmup_percent` | The movement's own warm-up, lifted first and never counted. All three or none |
+
+They come back on every movement row: `GET /api/training-blocks/` and `GET /api/training-blocks/{id}/`
+(each day's `exercises`), `GET /api/training-blocks/{id}/workouts/`, `GET /api/training-programs/`, and
+`GET /api/athletes/{id}/program/`. They are written through the block routes: in each row of
+`POST /api/training-blocks/{id}/workouts/`, and by `PATCH .../workouts/{day}/exercises/{row}/` (send
+`null` to clear). A rule that can't be is refused with `400 {"code": "invalid_count_rule", "detail": …}`:
+one end of the range without the other, a range outside 1 to `reps` or with its first rep after its last,
+or a warm-up missing one of its three. Sending one end moves it and keeps the other. Sending 1 to `reps`
+saves both empty. A PATCH that lowers `reps` keeps the range's rep numbers: it clips the end (4–6 at 5 reps
+is 4–5), or clears the range when the reps end before it starts (every rep counts); the response carries
+the result. A program's rows have
+no write route yet (spec 14 Phases 1 and 4); they get the rule when a block is copied into a program, and
+`POST /api/training-programs/{id}/promote/` copies it back up. The columns are listed once,
+`models.PRESCRIPTION_FIELDS`, so a copy carries them all.
+
+`count_reason` gains three answers: `before_counted` (a place before the range), `after_counted` (a place
+after it, still inside the plan) and `warmup` (every real rep of a warm-up set). Places are the plan's:
+too-slow reps take none. An athlete with their own reps keeps the same rep numbers: with 4–6 counting of 8,
+6 reps count 4–6, 5 reps count 4–5, and 3 (fewer than the first counted rep) count every rep
+(`models.fit_count_range`, the same rule as lowering the plan's reps). Rep 9 of 8 is still `past_plan`.
+
+A warm-up set is a `Set` with `is_warmup` (sent on `POST /api/sets/`). It is left out of every count of
+work, as coach adjustments are: reps, averages, sets done, has-data and makeups, analytics, reports, the
+room's totals, records and bests. The one rule is `services/work_sets.WORK`; `services/measured_sets` builds
+on it. The rack's day view offers the warm-ups first (`next_is_warmup`, `warmup_weight_lbs`), numbered
+1, 2…; the first working set after them is set 1.
+
+### Movements done each side (spec 11 Phase 10)
+
+A block's and a program's movement also carry `each_side` (true or false, default false): the movement is
+lifted one side at a time inside one set (Bulgarian split squat, single-arm row). Its `reps` are per side,
+so 3 × 4 each side is 8 reps a set at the rack; `sets` don't double. It is copied, written (`POST` a day,
+`PATCH` a row; anything but true or false is `invalid_count_rule`) and returned wherever `count_from` /
+`count_to` are, and the rack's day view carries it on each movement. A set of such a movement has 2 × `reps`
+places, never with a grey rep between the sides: the 2 × (`count_from` − 1) reps before the range come first
+(`before_counted`), then the 2 × (`count_to` − `count_from` + 1) counted reps (the first half one side, the
+second half the other), then the 2 × (`reps` − `count_to`) after it (`after_counted`), then anything past
+2 × `reps` (`past_plan`); too-slow reps take no place. 3 a side counting 2–3 is before, before, counted ×4.
+An athlete with their own reps keeps the same rep numbers, with `reps` = theirs.
+
+`sets/<id>/complete/` takes `first_side` (`right` or `left`): which side came first, chosen on the rack
+until End Set. On an each-side movement it is saved as sent, `right` when left out; on any other movement it
+is saved empty. A set returns it (`POST /api/sets/`, `sets/<id>/complete/`), and so do the room's latest set,
+the coach's analytics sets and the daily report's sets. Which side each counted rep was on is not stored: the
+rack works it out from the plan and `first_side` with `lib/repCounting.ts` (`setParts`, `repSetParts`), the
+twin of the server's rule, both tested against `django/event_handler/test_data/each_side_cases.json`.
+
+### Adjusting a set before End Set (spec 11 Phase 11)
+
+Before End Set the athlete can fix a slip. `sets/<id>/complete/` may carry three rep numbers:
+`frame_from` and `frame_to` (the counting frame's first and last rep) and `removed_rep` (one rep taken out
+of it, or null). The frame counts exactly as many reps as the plan (both sides on an each-side set), not
+counting too-slow reps or the removed one; it may come up short only where the set did (ending on the last
+rep lifted, no further right than the plan put it). Anything else (a frame that would count more, ends that
+aren't reps lifted or are too slow, a removed rep outside the frame, a list of removed reps, half a frame, or
+a set with no plan) is refused with `400 {"code": "invalid_adjustment", "detail": …}` before anything is
+saved; the set stays open. From the frame: reps before it are `before_counted`, reps after it
+`after_counted` (or `past_plan` past the plan's places), the removed one `removed` (a new `count_reason`),
+too-slow reps stay `too_slow`; every rep is kept. The set's `adjusted` is true when that differs from what
+the plan alone marks (sending the plan's own frame isn't an adjustment). `adjusted` comes back on the set
+(`POST /api/sets/`, `sets/<id>/complete/`), the room's latest set, the coach's analytics sets, the daily
+report's sets and the athlete's own past sessions. No frame sent means the plan decides, as before. The
+rack's twin is `lib/repCounting.ts` (`defaultFrame`, `slideFrame`, `frameStartingAt`, `adjustSet`), tested
+with the server's rule against `django/event_handler/test_data/adjust_cases.json`.
+
+### Back to set: reopening a set from its summary (spec 11 Phase 12)
+
+`POST /api/sets/<id>/reopen/` takes a just-ended set back to lifting, so an athlete who pressed End Set by
+accident can keep lifting, adjust it, call it a false set or swap the side, then End Set again. Same
+permission and controller command as `complete/`: the rack's controller headers and a body of only
+`command_id` and `expected_state_version`; a retry with the same `command_id` gets the same answer and
+reopens once. A coach elsewhere has no controller pass and is refused (`409 rack_controller_required`).
+
+A set is sealed once the athlete leaves its summary (Start Rest, the next set, another athlete or set at
+that rack, or the session ending), not at End Set. So it reopens only while its rack is still on its
+summary: phase `summary`, nothing open, this athlete and movement chosen, and the summary started at the
+very moment the set ended (End Set stamps both with one clock reading). A set with a sensor looks at its
+sensor's rack; one without looks for the rack whose summary that is. It must also be the athlete's newest
+set, not a false set, in a running session. Otherwise `409 {"code": "set_sealed", "detail": …}` in plain
+words, or `409 set_already_open` when it is already open again.
+
+In one locked step it removes the set's reps; clears `ended_at`, the totals, `first_side`, `adjusted` and
+`is_false_set` (`weight_lbs` stays; a hand-save form sends its load again); and puts the rack back to
+`active` on that set with the readout it had (reps heard, counted and lifted, the newest rep's speed and
+colour; all empty for a set saved by hand), bumping `state_version`. It answers `200` with the rack state
+(as `GET racks/<n>/state/`) plus `set_id`, publishes `{"type": "set_reopened", "set_id", "athlete",
+"rack_number"}` to the rack, and writes a `set_reopened` room event, so the room display and leaderboard
+read the set as lifting again until End Set saves it. Nothing else needs undoing: "best ever" is worked out
+at End Set and never stored, and saved maxes only change when the session ends.
 
 ## Spreadsheet import
 
@@ -410,11 +576,16 @@ Two routes for all three kinds of sheet.
 
 Sign-in, first-run setup, coach accounts, and athletes using a login link.
 
-:::::{dropdown} 10 routes
+:::::{dropdown} 15 routes
 
 <!-- routes:signing-in-and-accounts:start -->
 | Route | Methods | Access | What it does | Handler |
 |---|---|---|---|---|
+| `/api/common-login/` | `GET` | remote only · 🔒 coach | The card: set up or not, its username, and the devices signed in with it | `common_login` |
+| `/api/common-login/set-up/` | `POST` | remote only · 🔒 administrator | Make the common login: a username and a password, typed by an administrator | `common_login_set_up` |
+| `/api/common-login/password/` | `POST` | remote only · 🔒 administrator | A new password, typed by an administrator | `common_login_password` |
+| `/api/common-login/show/` | `POST` | remote only · 🔒 coach | Show: the password, for a coach about to sign a tablet in | `common_login_show` |
+| `/api/common-login/devices/<int:device_pk>/sign-out/` | `POST` | remote only · 🔒 coach | Sign one device out (a lost or stuck tablet) | `common_device_sign_out` |
 | `/api/auth/setup/` | `GET,POST` | open | First-run enrollment | `SetupView` |
 | `/api/auth/me/` | `GET` | signed in | "Who am I": any signed-in login may ask, whatever its role | `CoachSessionView` |
 | `/api/auth/password/` | `POST` | signed in | Let a signed-in coach replace their own password | `PasswordChangeView` |
@@ -433,17 +604,75 @@ Sign-in, first-run setup, coach accounts, and athletes using a login link.
 
 An athlete's own sensor: a one-time code to add it, the sensor claiming itself with it, and removing it (spec 14). Remote only.
 
-:::::{dropdown} 4 routes
+:::::{dropdown} 7 routes
 
 <!-- routes:sensors-online:start -->
 | Route | Methods | Access | What it does | Handler |
 |---|---|---|---|---|
 | `/api/athlete/sensor-code/` | `GET,POST` | remote only · athlete | POST: a one-time code to give a new sensor (shown once; works once, for 15 minutes) | `sensor_code` |
-| `/api/athlete/sensors/` | `GET` | remote only · athlete | The sensors that belong to the signed-in athlete | `my_sensors` |
+| `/api/athlete/sensors/` | `GET` | remote only · athlete | The sensors that belong to the signed-in athlete, seen most recently first, each live (holds their rack, its reps count) or standby (spec 12) | `my_sensors` |
 | `/api/athlete/sensors/<str:node_id>/` | `DELETE` | remote only · athlete | Remove one of my sensors | `my_sensor` |
 | `/api/sensors/claim/` | `POST` | remote only · open | A sensor claims itself with an athlete's code and gets its own login | `SensorClaimView` |
+| `/api/school-sensors/` | `GET` | local: open · online: coach | Every school sensor: name, battery, last seen, and the rack it's on (Room Layout) | `school_sensor_list` |
+| `/api/school-sensors/code/` | `GET,POST` | remote only · 🔒 coach | POST {name}: a one-time code for a new school sensor called that (shown once; works once, for 15 minutes) | `school_sensor_code` |
+| `/api/school-sensors/<str:node_id>/` | `PATCH` | local: open · online: coach | Rename a school sensor {name}, to match its sticker | `school_sensor_name` |
 <!-- routes:sensors-online:end -->
 
 :::::
-<!-- ROUTES SECTION END -->
 
+
+## The athlete's pages
+
+An online athlete's own pages: Home, their past sessions, their progress (spec 10). Remote only; an athlete sees only their own numbers.
+
+:::::{dropdown} 5 routes
+
+<!-- routes:the-athlete-s-pages:start -->
+| Route | Methods | Access | What it does | Handler |
+|---|---|---|---|---|
+| `/api/athlete/home/` | `GET` | remote only · athlete | Home for the signed-in athlete: what's coming up, what's live, their last five sessions | `home` |
+| `/api/athlete/sessions/` | `GET` | remote only · athlete | The signed-in athlete's ended sessions, newest first, 20 at a time (?before= for the next page) | `athlete_sessions` |
+| `/api/athlete/progress/` | `GET` | remote only · athlete | My Recent Progress for the signed-in athlete: their own trends over ?from= to ?to= (whole days) | `my_progress` |
+| `/api/athlete/progress/report/` | `GET` | remote only · athlete | The signed-in athlete's own sets from ?from= to ?to= as a PDF, in the daily report's layout | `my_progress_report` |
+| `/api/athlete/sessions/<int:session_id>/` | `GET` | remote only · athlete | One session the signed-in athlete lifted in: their own sets by movement, with totals | `athlete_session` |
+<!-- routes:the-athlete-s-pages:end -->
+
+:::::
+
+
+
+## School usage
+
+How many of the school's athletes lifted each week, for the usage screens (spec 13).
+
+:::::{dropdown} 9 routes
+
+<!-- routes:school-usage:start -->
+| Route | Methods | Access | What it does | Handler |
+|---|---|---|---|---|
+| `/api/usage/weeks/` | `GET` | 🔒 coach | GET ?last=6: the last 6 finished weeks and this week so far, oldest first, each with its % logged, its own-login share and its % by group; plus this week's "Who hasn't logged", by group, the trial's goals, and the Monday counting started | `usage_weeks` |
+| `/api/usage/months/` | `GET` | 🔒 coach | Every counted month, newest first, with its period and totals; plus the paid school's season average since purchase | `usage_months` |
+| `/api/usage/months/<str:month>/` | `GET` | 🔒 coach | One month as yyyy-mm: its Monday-assigned weeks, own-login shares, groups, totals, sensor and rack use | `usage_month` |
+| `/api/usage/trial/` | `GET` | 🔒 coach | The school's trial, live while it runs and frozen after it ends: both targets, weeks, totals, groups, account peaks, hybrid speed changes and the Trial Summary | `usage_trial` |
+| `/api/usage/year/<str:year>/` | `GET` | 🔒 coach | The yyyy-yy August–July Summary, for every coach only during the current paid subscription's renewal window | `usage_year` |
+| `/api/usage/limits/` | `GET` | 🔒 coach | For every coach: athlete accounts and coach seats used, the limit, the cushion and the count bar's state, any heads-up (admin coaches) and the over-limit clock | `usage_limits` |
+| `/api/usage/notices/dismiss/` | `POST` | 🔒 coach | This coach closed a notice, so it stays closed: a heads-up ("near", "nearer", "limit") until the next threshold, the "over_limit" banner for the rest of the day (both with "kind": "athletes" or "coaches"), or the "renewal" notice until the next renewal date | `usage_dismiss_notice` |
+| `/api/usage/subscription/` | `GET` | 🔒 administrator | The Subscription tab: the subscription in force, used against its limits, the renewal date and window, a running add-on's end date, the subscription updates and invoices (newest first), how to reach Devin, the billing link (null until there is one), who will be or is paused (newest first), and what the request dialog is pre-filled with | `UsageSubscriptionView` |
+| `/api/usage/requests/` | `POST` | 🔒 administrator | The request dialog: record what an admin coach is asking Devin for ("asked_for", with an optional "note"), beside the school's use at that moment, and tell Devin | `UsageRequestView` |
+<!-- routes:school-usage:end -->
+
+:::::
+
+**Phase 3 response rules.** A month contains weeks whose Mondays fall in it; its
+`period_start`/`period_end` can therefore cross the calendar month. Past months and finished
+trials are frozen once. The month list also returns `season`, the average weekly participation
+since the current paid purchase. `totals.lifted_online` is absent when there are no such sets.
+`totals.records` contains `total`, `max_highs`, `heaviest` and `fastest`.
+
+Trial `stretch` is `during`, `end_of_trial`, `paying`, `renewal_window` or `coming_back`.
+`what_fits` includes observed account peaks, covering paid options, and whether older rows
+needed a current-count fallback. Speed results have `method: normalized` or `same_load`;
+`left_out_count` reports real lifters without enough matching sensor data. Year routes return
+404 outside the current renewal window or for a different school-year label.
+
+<!-- ROUTES SECTION END -->

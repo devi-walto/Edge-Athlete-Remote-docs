@@ -147,8 +147,8 @@ Two limits worth knowing before you debug something that is not broken:
   leave, close to close. Only real rack screens in the gym are locked, and only those
   reopen themselves — that is what `ea-kiosk-exit` is for.
 - **These launchers use `localhost`, and gym screens do not.** `localhost` is a
-  trusted origin, so the offline cache, app install and Bluetooth all work here and
-  are switched off over `http://basestation`. **A bug that reproduces on a rack but
+  trusted origin, so the offline cache and app install work here and are switched off
+  over `http://basestation`. **A bug that reproduces on a rack but
   not on this machine is often that difference, not a coincidence.**
 
 ## Rack screens
@@ -158,7 +158,12 @@ A rack screen is the other half of a gym, and it has its own page:
 
 Worth knowing from here: it is a **client**, not a second server. It joins this
 base station's Wi-Fi and boots into a locked browser — no Docker, no database, no
-access point of its own.
+access point of its own. Its setup installs no Bluetooth agent (the WT901 sensor is
+retired); the NFC wristband reader is the only host agent.
+
+A new tablet opens on **Set up this rack** and makes its own rack. A new sensor shows up
+by itself on its first pulse: it appears in **Room Layout** named by its ID until a coach
+names it. Nothing is numbered or registered by hand.
 
 ```bash
 scp scripts/rack-screen/rack-bootstrap.sh pi@<screen>:/tmp/
@@ -488,7 +493,7 @@ sudo journalctl -u edgeathlete.service -e
 **Works on the base station's own screen, broken on a rack**
 Check the address bar before anything else. The local launchers use `localhost`, which
 browsers treat as a trusted origin; rack screens use `http://basestation`, which they
-do not. The offline cache, app install and Bluetooth are all switched off on the second
+do not. The offline cache and app install are switched off on the second
 one. This difference is a real cause of "it only breaks in the gym", not a coincidence
 — {doc}`../../journal/core/rack-screen` has the full reasoning.
 
@@ -540,10 +545,12 @@ Nothing depends on which user is logged in, and the scripts work from wherever
 the repo was cloned. Full detail — including what to do when the access point
 won't start — is in {doc}`../../journal/core/local/base-station`.
 
-A coach can also change the Wi-Fi password from the coach admin page. It applies
-live via a host agent, and **disconnects every device** — tablets, wall display,
-and each rack Pi — which must then rejoin by hand. It's a walk-around; do it
-between sessions. See "Changing the Wi-Fi password" in
+The Wi-Fi password is on **Room Layout**'s **Rack Wi-Fi** card: every coach can see it
+behind **Show**, and an administrator can change it (with their own password to
+confirm). The change applies live via a host agent and **disconnects every device** —
+tablets, wall display, and each rack Pi — which must then rejoin by hand; every rack
+tablet and TV shows the new password just before dropping, and the tablet that made the
+change keeps it on screen for two hours. It's a walk-around; do it between sessions. See "Changing the Wi-Fi password" in
 {doc}`../../journal/core/local/base-station`.
 :::
 
@@ -673,7 +680,7 @@ Everything in the dashed box is one Docker stack on the one machine.
 
 ```mermaid
 flowchart TB
-    N["Sensor node<br/>(WT901 over BLE, or ea-sim)"]
+    N["Sensor node<br/>(a Wi-Fi sensor, or ea-sim)"]
 
     subgraph BOX ["the base station — one machine, one Docker stack"]
         direction TB

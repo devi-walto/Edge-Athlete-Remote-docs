@@ -3,28 +3,26 @@
 *Local install*
 
 :::{note}
-**Half of this is leftover.** The WT901 agent hasn't been used since Oct 27, when every rack moved to the MQTT sensor ({doc}`esp32`). The NFC wristband agent is still the way a rack reads a tag.
+**One agent now.** The WT901 Bluetooth agent was unused from Oct 27, when every rack moved to the MQTT sensor ({doc}`esp32`), and it was removed with spec 10 (Nov 16). A tablet provisioned earlier has its old unit removed the next time it is re-provisioned. The NFC wristband agent is the one way a rack reads a tag.
 :::
 
-**What it is.** Two small Python programs on a rack laptop that talk to hardware a
+**What it is.** A small Python program on a rack laptop that talks to hardware a
 browser cannot reach.
 
-**How we use it.** Both run beside the browser, not inside it:
+**How we use it.** It runs beside the browser, not inside it:
 
 ```
-WT901 sensor ──BLE──► wt901_rack_agent ──MQTT──► base station broker
 NFC reader   ──USB──► ccid_rack_agent  ──HTTP──► the rack screen (localhost:8766)
 ```
 
-The browser cannot do either job: Web Bluetooth needs a secure context we do not
-have, and browsers have no access to USB card readers at all.
+The browser cannot do this job: browsers have no access to USB card readers at all.
 
-**Where it lives.** `scripts/hardware/`. Dependencies split on purpose —
-`requirements-ble.txt` (bleak, needs Python 3.10+) and `requirements-nfc.txt`
-(pyusb, any Python), so a machine that cannot run one still gets the other.
+**Where it lives.** `scripts/hardware/`, with its one dependency in
+`requirements-nfc.txt` (pyusb, any Python). It used to be split from a Bluetooth
+requirements file on purpose, so a machine that could not run one still got the other;
+with only one agent left there is nothing to split.
 
-**Worth knowing.** ⚠️ The WT901 agent publishes **no reps** unless started with
-`--enable-provisional-reps`. The detector is unqualified and the broker has no ACLs,
-so it is off by default.
+**Worth knowing.** Online there is no wristband reader: the check-in list does the job.
+Bluetooth may come back for the ESP32 sensor, and nothing here makes that harder.
 
 **More:** {doc}`../../handbook/guides/rack-screen` · {doc}`../core/rack-screen`

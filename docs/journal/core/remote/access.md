@@ -11,7 +11,7 @@ necessary.
 
 # Access
 
-*Oct 5 – Oct 20, 2026 · specs 01, 03, 05*
+*Oct 5 – Oct 20, 2026 · specs 01, 03, 05; the common login added Nov 12–16, spec 10*
 
 ## Tool changes at a glance
 
@@ -84,6 +84,25 @@ The coach side is work Braydon did on the team repository, brought in and built 
 - **No public sign-up.** The well-known demo login refuses to exist outside development, since its password is in the repo.
 
 **The demo is its own school**, with its own database and fake athletes. A demo coach inside a real school would see real athletes, because a coach login says who's coaching, not what they can see.
+
+## The common login: one login for the room's screens (spec 10)
+
+**The problem.** At the gym a rack tablet needs no login, because the network is the lock. Online, a tablet or a TV on the wall has nobody to sign in, but it still can't be open to the internet. And an athlete's login is the wrong tool: it says *who is lifting*, and a tablet is shared by everyone.
+
+**Try 1: a login per tablet.** Every tablet would have its own username and password, made by a coach. **Why not:** that's a password to make, type and lose for every device, and a replaced tablet needs a new one.
+
+**Try 2: tablets sign in as a coach.** **Why not:** a coach login can change plans and read every athlete. A tablet in a gym bag shouldn't hold that.
+
+**Where I landed: one common login per school.** It is made for rack tablets and TVs and does little: set up and run a rack, show the room display, and nothing else. It is a real login row with its own kind, so the same checks that tell an athlete from a coach also tell it apart ({doc}`../../../handbook/reference/api`).
+
+- **Every coach can see it** in Room Layout, behind **Show**, because they are the ones who type it into a tablet.
+- **Administrators set it up and change it**, typing it straight in. There's no login link, because nobody owns this login the way an athlete owns theirs.
+- **A tablet signs in on the athlete sign-in page.** The page notices it is the common login and goes on to **Set up this rack**.
+- **Changing the password signs every device out at once.** The password is also kept sealed so Show can read it back, which no other password here is.
+- **A coach can sign one device out** and the rest keep working: that device's next call is refused at once.
+- **Only a gym that is online has one.** At the gym every route behind it answers 404, since there's no login on a rack.
+
+**Why nothing in the seeder makes it.** The demo seeder never makes a login of its own: a login with a password written in the repository would be an open door on a real school's server. So the common login starts empty. An administrator sets it up in Room Layout, and the demo school does the same.
 
 ## Things I passed on
 

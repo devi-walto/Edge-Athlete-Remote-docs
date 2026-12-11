@@ -16,7 +16,7 @@ Every tool this is built with, what it does here, and why I picked it. Each link
 | {doc}`networkmanager` | The base station's own Wi-Fi | Devices join the base station, never the gym's network | local |
 | {doc}`systemd` | Starts things at boot and restarts them when they die | The Linux service manager; nothing extra to install | local |
 | {doc}`chromium` | The browser every screen runs, locked full screen as a kiosk | So I could download the web app as a clickable icon and "install" the project on a device | local |
-| {doc}`hardware-agents` | The NFC wristband reader on a rack laptop (and the unused WT901 agent) | A browser can't talk to a USB card reader | local |
+| {doc}`hardware-agents` | The NFC wristband reader on a rack laptop | A browser can't talk to a USB card reader | local |
 | {doc}`tailscale` | Private access to the Dell from anywhere | For my career, and it makes working away from home easy | remote |
 | {doc}`github-actions` | Tests every pull request, builds every release | I learned it in CSC 450, Cloud Computing | both |
 | {doc}`ESP32-C6 + BNO085 <esp32>` | The sensor: its Wi-Fi chip and its motion sensor | The ESP32 was hardware I had on hand; the BNO085 was the most accurate motion sensor I could find | both |

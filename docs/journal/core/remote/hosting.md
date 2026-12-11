@@ -71,7 +71,7 @@ after:   visitor ─▶ Dell ports ───────────────
 - **The cluster answers my public names with Traefik**, so a request to my own address never leaves the cluster. That's `k8s/cluster/coredns-hairpin.yaml`, a rule added to CoreDNS, the cluster's built-in DNS.
 - **Two forwarded ports, one entry point.** Everything, every school and every sensor, comes in through Traefik. The router forwards 443 to the Dell, plus 80, which only redirects to HTTPS and lets Let's Encrypt check the domain is mine. The cluster's control port (6443) is never forwarded.
 - **One school = one namespace**, stamped from one template, at its own subdomain. The demo school is the second copy, so the template had to prove itself from day one.
-- **The home address can change**, so a small job in the cluster updates the domain's records through Porkbun when it moves (`k8s/cluster/ddns-updater.yaml`).
+- **The home address can change**, so a small job in the cluster keeps the domain pointing at the house. The app domain is at Cloudflare (`*.edgeathlete.online`, since spec 13b in late November 2026): every five minutes the job checks the public address and makes two records match it, the bare domain and the wildcard `*.<domain>` that covers every school (`k8s/cluster/ddns-cloudflare.yaml`). Cloudflare's proxy stays off, so visitors still reach the Dell with their real address. The first domain was at Porkbun; its own updater (`k8s/cluster/porkbun-ddns/`) runs only while `eactl` still has an old Porkbun domain set.
 
 :::{warning}
 **Changing Traefik's settings needs care.** k3s installs Traefik from a Helm chart, and these files change that chart's settings. A misspelled setting is silently ignored. One wrong name took the practice site down for about four minutes while I built this. Read the installed chart version's own `values.yaml` before changing anything.
@@ -86,9 +86,17 @@ Online, the broker has two WebSocket listeners, each on its own path on 443:
 | Listener | Address | Who | May |
 |---|---|---|---|
 | Screens | `wss://<school>/mqtt` | any browser | listen only |
-| Sensors | `wss://<school>/sensors` | each sensor, with its own token ({doc}`sensors`) | send its own reps only |
+| Sensors | `wss://<school>/sensors` | each sensor, with its own token ({doc}`sensors`) | send its own reps and heartbeats only |
 
 **The v0.5.0 lesson:** the screens' listen-only rules file was readable by root only, so Mosquitto couldn't read it and stopped. It passed on my Mac because Docker there doesn't enforce file permissions. **Test anything permission-sensitive on real Linux.**
+
+## How much one school can carry
+
+Each school's Django is **one copy running 3 web workers** (`k8s/app/base/django.yaml`). They are plain sync workers: each answers one request at a time, so a school answers **3 requests at once** and the rest wait their turn. Every athlete's rack screen, every phone watching the room and the coach's screens share those 3. A worker stuck for 60 seconds is replaced.
+
+Beside it in the same pod runs a small **readiness** container (`serve_readiness`, port 8081). Kubernetes asks it, not the web workers, whether the school is up: it checks that the web port accepts connections and Postgres answers. So a school whose 3 workers are all busy is slow, not taken out of service. It takes about three minutes of continuous failure before the pod is removed.
+
+**What that means in practice** (measured Dec 8, 2026, spec 15b, one school loaded at a time on the Dell): a class of **100 athletes plus 20 phones** lifting for an hour got ~74 requests a second answered, with the slowest 5% under about 0.75 s and 10 refusals in 266,486 requests. Django used about 1.6 cores. Before spec 15b the same 3 workers were saturated by a class of 30. The next limit is CPU, and the biggest load is the phones watching the room. Nobody has yet measured how many such classes one Dell carries at the same time.
 
 ## Things I passed on
 
@@ -104,6 +112,6 @@ Online, the broker has two WebSocket listeners, each on its own path on 443:
 - **One server, so no failover.** k3s restarts a crashed container on its own, but if the Dell or the house's internet is down, the site is down.
 - **Only one Traefik per machine.** It holds the ports itself, so an update stops the old one before starting the new one: a few seconds offline.
 - **Two Mosquitto settings files** (local and remote) that say the same thing apart from the screens listener. Change one, change both.
-- **The screens listener is open to read.** Anyone can listen on the app's topics. Fine while the data is test data; it gets logins before a real program uses it.
+- **The screens listener is open to read.** Anyone can listen without a login. Since spec 15b it only serves the four topics screens use, and none of them carries an athlete's name or id ({doc}`../../../handbook/reference/mqtt-topics`). Reps are still readable as a sensor id and speeds; logins on this listener are the step if that ever has to be private.
 
 How each change gets onto the Dell is its own page: {doc}`releases`.

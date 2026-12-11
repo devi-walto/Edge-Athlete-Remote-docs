@@ -9,15 +9,15 @@ read the list before removing one.
 
 # Room display
 
-The big screen on the gym wall. In a second mode, it's also the coach's live room: they're the same file, `react/src/Dashboard.jsx`.
+The big screen on the gym wall. In a second mode, it's also the coach's live room: they started as the same file, `Dashboard.jsx`, and are now split: the wall is `react/src/room-display/RoomDisplay.tsx`, the coach's live room is `react/src/coach/session/SessionRoom.tsx`, and one shared hook (`app/useRoomScreen.ts`) takes `mode="wall"` or `mode="coach"`.
 
 ## Tool changes at a glance
 
 | Job | First | Now | Where it lives |
 |---|---|---|---|
-| Wall and coach views | — | **one component, `mode="wall"` or `mode="coach"`** | `Dashboard.jsx` |
-| Knowing the room changed | MQTT messages only | **MQTT `room_state_changed`, plus a backstop poll every 20 seconds** | `useLiveRoomState.js` |
-| Online | — | **the wall view signs in as a coach**; still the no-names snapshot | `Dashboard.jsx` (since v0.8.1) |
+| Wall and coach views | — | **one hook, `mode="wall"` or `mode="coach"`**, two screens | `app/useRoomScreen.ts` |
+| Knowing the room changed | MQTT messages only | **MQTT `room_state_changed`, plus a backstop poll every 20 seconds** | `live/useLiveRoomState.ts` |
+| Online | — | **the wall view signs in as a coach**; still the no-names snapshot | `app/useRoomScreen.ts` (since v0.8.1) |
 
 ## The problem
 
