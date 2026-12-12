@@ -278,13 +278,15 @@ never return to that list. See the deadlock in {doc}`../../journal/core/rack-scr
 
 Athletes, the groups they train in, and the staff who run those groups.
 
-:::::{dropdown} 12 routes
+:::::{dropdown} 14 routes
 
 <!-- routes:people:start -->
 | Route | Methods | Access | What it does | Handler |
 |---|---|---|---|---|
 | `/api/athletes/` | `GET,POST` | local: open · online: coach | GET: list lifters (open) | `athletes_view` |
 | `/api/athletes/<int:athlete_id>/` | `GET,PATCH,DELETE` | 🔒 coach | Coach-only: read or update one lifter | `athlete_detail` |
+| `/api/athletes/<int:athlete_id>/notes/` | `GET,POST` | 🔒 coach | Coach-only: an athlete's notes (GET), or a new one (POST) | `athlete_notes` |
+| `/api/athletes/<int:athlete_id>/notes/<int:note_id>/` | `PATCH,DELETE` | 🔒 coach | Coach-only: change one note's text (PATCH), or remove it (DELETE) | `athlete_note` |
 | `/api/athletes/<int:athlete_id>/login-link/` | `GET,POST,DELETE` | 🔒 coach | GET: why a new link can't be made, so the row can say it before anyone presses | `athlete_login_link` |
 | `/api/athletes/<int:athlete_id>/login-link/send/` | `POST` | 🔒 coach | Email a link to the address typed | `athlete_login_link_send` |
 | `/api/athletes/<int:athlete_id>/login/` | `DELETE` | 🔒 coach | Remove this athlete's login | `athlete_login` |
@@ -393,7 +395,7 @@ The live session, and the room's current picture.
 
 Sets, reps, prescriptions, maxes, and everything derived from them.
 
-:::::{dropdown} 11 routes
+:::::{dropdown} 13 routes
 
 <!-- routes:performed-work:start -->
 | Route | Methods | Access | What it does | Handler |
@@ -408,10 +410,173 @@ Sets, reps, prescriptions, maxes, and everything derived from them.
 | `/api/sets/<int:set_id>/reopen/` | `POST` | local: open · online: coach, or the rack's own athlete; tablets: own racks | Back to set (spec 11 Phase 12): put a set just ended back to lifting, exactly as it was, so an athlete who pressed End Set by accident can keep lifting, adjust it, call it a false set or swap the side, then End Set again | `set_reopen` |
 | `/api/analytics/session/<int:session_id>/` | `GET` | 🔒 coach | Coach-only: a quick summary of one session — how many sets and reps total, and each athlete's average velocity | `analytics_session` |
 | `/api/analytics/athlete/<int:athlete_id>/` | `GET` | 🔒 coach | Coach-only: everything the athlete and history tabs need (P13) | `analytics_athlete` |
+| `/api/analytics/athlete/<int:athlete_id>/progress/` | `GET` | 🔒 coach | Coach-only: any athlete's recent progress over ?from= to ?to= (whole school days; the last 30 without them) | `analytics_athlete_progress` |
 | `/api/analytics/history/` | `GET` | 🔒 coach | Coach-only: the current Training Group roster and its recent set history | `analytics_group_history` |
+| `/api/analytics/trends/` | `GET` | 🔒 coach | Coach-only: which athletes are Behind, and which way each is going (spec 16 Phase 1) | `analytics_trends` |
 <!-- routes:performed-work:end -->
 
 :::::
+
+### Behind, worked out on the server (spec 16 Phase 1)
+
+An athlete is **Behind** when they were slower than the training day before on at least 3 of
+their last 5 training days. It's judged on their whole history, never the date range, and an
+athlete with too few days is simply not Behind. The rule is in `services/trends.py`, ported
+from the browser's (`groupHistory.ts`, kept as the reference until spec 16 Phase 4).
+
+`GET /api/analytics/trends/`, coach only, in both modes:
+
+- `?group=<id>`: one Training Group's members. Without it, the active roster.
+- `?from=YYYY-MM-DD&to=YYYY-MM-DD` (both optional, school days, both included): narrows
+  `sets`, `avg_velocity`, `trend` and `change`. It never changes `behind`, `down_count`,
+  `judged_over` or `last_trained`.
+- The answer: `{group, from, to, rule: {down_days: 3, of_last: 5}, athletes: [...]}`. The
+  athletes come Behind first, then the most down days, then whoever has been away longest.
+  Each row has:
+  - `athlete_id`
+  - `last_trained`: ISO time of their newest counted set, or null
+  - `trend`: `up`, `down`, `flat` or `none`, for the newest training day in the range
+    against the one before it
+  - `change`: m/s, or null
+  - `behind`, `down_count`, `judged_over`: `judged_over` is how many of the last 5 days
+    exist, and 0 means no history
+  - `sets`: counted sets in the range
+  - `avg_velocity`: the average of each set's speed in the range, or null
+- It makes the same number of queries for 5 athletes or 50.
+
+`GET /api/athletes/` adds `behind`, `down_count` and `judged_over` to each row **for a
+coach only** (no extra query per athlete). The open gym-box list (no login) doesn't carry
+them. Online, the route is coach-only, so an athlete never receives them about anyone.
+
+Only counted work counts: finished sets, no false sets, coach adjustments or warm-ups
+(`athlete_analytics.ANALYTICS_SETS`), and a set's speeds come from its counted reps. A
+**training day** is a calendar day in the school's time zone.
+
+### Mean or peak: the velocity each movement is judged by (spec 16)
+
+`Exercise.velocity_metric` is `mean` (the default) or `peak`. Hang Clean, Power Clean and
+Push Press in the built-in catalog are `peak` (migrations 0059 and 0060). Anything a coach or an import creates
+starts as `mean`. Coaches can't change it: it's read-only on `GET /api/exercises/`, and it
+appears in each movement of the rack's plan data next to `barbell`.
+
+Every set keeps both `avg_velocity` and `peak_velocity`, so changing a movement's metric
+rewrites nothing. Behind compares each set by its movement's metric
+(`services/velocity_metric.JUDGED_SPEED`). The rack screen, zones, records and the Athlete
+tab move onto it in a later phase.
+
+When a session ends, each frozen set keeps its movement's metric, so a report says what
+was true that day. The report reader sends it as each set's `velocity_metric`; a report
+frozen before then reads as `mean`.
+
+**Judged values.** These fields keep their names but hold each movement's judged speed: the
+peak for a peak movement, the mean for everything else. For a mean movement nothing changed.
+- `GET /api/analytics/athlete/{id}/`: `summary.best_average`,
+  `exercise_summaries[].best_average`, and each set's
+  `measured.first_to_last_change_percent` (worked out from each rep's judged speed). Each
+  set and each `exercise_summaries` row also carries `velocity_metric`.
+- The room feed (`GET /api/room-state/`, the coach's and the wall's): each rack's `latest_set` and
+  `live` carry `velocity_metric` beside the two raw speeds. The leaderboard's
+  `best_avg_velocity` is the judged best (the leaderboard is one movement, so it compares
+  like with like).
+- `POST /api/sets/{id}/complete/`: each rep in the answer now has `peak_velocity` too.
+- The athlete's pages. In `GET /api/athlete/sessions/{id}/`, each movement has
+  `velocity_metric`, and each set's `avg_velocity` and `reps_detail` are judged, as is
+  `totals.avg_velocity`. In My Recent Progress, each movement has `velocity_metric`, and
+  `top_set_avg_velocity` and `best_rep_velocity` are judged.
+
+- Speed records (`services/records.py`): End Set's `is_velocity_pr` and the usage page's
+  "fastest" record counts compare each movement by its own speed (before, every movement
+  was compared by peak). Only sets with a measured speed count. Finished months on the usage
+  page were frozen when they ended and keep their old counts; the current month and any
+  period worked out live recount by the new rule.
+
+**Still by mean** for every movement:
+- Which reps count: a rep "too slow" (below 0.12 m/s) is measured by its mean. That cut-off
+  was set on mean speeds.
+- The wall's "Fastest set average" insight.
+
+### What History reads about plans and reports (spec 16 Phase 3)
+
+- **`GET /api/reports/{id}/`** (and `?athlete=`): each athlete carries `plan`, the plan
+  the session froze. It's a list of `{exercise_id, name, planned_sets, target_reps,
+  velocity_zone_min, velocity_zone_max}`, with no weights. It's `[]` for a report frozen
+  before plans were (version 2 and older version 1 reports kept theirs as `prescriptions`
+  or `prescription`). Each set also carries `exercise_id` (null in older reports, which
+  saved only the name) and `velocity_metric`.
+- **`GET /api/analytics/athlete/{id}/`** adds:
+  - `open_plan: {session_id, plan} | null`: the plan for the Training Session the athlete
+    is in that is still running (started, not ended), in the same shape as `plan` above.
+    It's null when they're in none.
+  - `report_id` on each set's `session` block: that session's frozen report, or null
+    while it has none. One query for all the sets.
+
+### A coach opens an athlete's progress (spec 16 Phase 8)
+
+- **`GET /api/analytics/athlete/{id}/progress/?from=&to=`**: coach only, on a gym box and
+  online, for any athlete, archived ones included (their history is kept). The answer is
+  exactly what that athlete's own My Recent Progress gets (`athlete_progress.progress_for`),
+  without `pdf_max_days` (a coach's PDFs are in History). An unknown athlete gets 404
+  `{"error": "athlete not found"}`, and a bad range gets 400 `{"range": …}`, like the other
+  analytics routes. It costs the same number of queries however many sessions and lifts.
+- The athlete's own route (`/api/athlete/progress/`) stays theirs: it never takes an id.
+- **Lifts are matched by id:** each progress movement carries `exercise_id`, and so do
+  each `exercise_summaries` row and each set in `GET /api/analytics/athlete/{id}/`.
+- **Days are the school's** (`school_usage.school_time_zone`), for My Recent Progress, the
+  coach's copy, the athlete's PDF download and the trends route:
+  - a range without dates ends on the school's today;
+  - a session counts on the day, week, month or quarter it started on in the school's zone,
+    not UTC's.
+  - Before this, an evening session in the US counted on the next day.
+
+### Coaches' notes on an athlete (spec 16 Phase 9)
+
+Each note is its own row (`AthleteNote`). Coach only, on a gym box and online; an athlete,
+the common login and no login get 401 or 403 on every one of these.
+
+- **`GET /api/athletes/{id}/notes/`**: the athlete's notes, newest first, archived athletes'
+  included. Each is `{id, text, author_name, source, session, created_at, edited_at}`:
+  - `author_name` is the coach's name, or null when nobody is known: a note copied from
+    the old single text, or one whose login was deleted from the database (the app only
+    switches a coach off, which keeps their name). The screen says "Earlier note".
+  - `source` is `written` (the Notes tab), `quick` (SESSION's Quick Note), `earlier`
+    (copied from the old text) or `imported` (the roster sheet's `notes` column).
+  - `session` is `{id, label}` for a quick note written while a Training Session ran, else null.
+  - The same number of queries however many notes.
+- **`POST /api/athletes/{id}/notes/`** `{"text"}` adds one by the signed-in coach (201, the
+  note). With `"quick": true` it is a quick note, filed under the Training Session that
+  athlete follows now (their own when sessions joined), or none when nothing runs.
+- **`PATCH /api/athletes/{id}/notes/{note_id}/`** `{"text"}` changes its words and sets
+  `edited_at` (the same words are not an edit). **`DELETE`** removes it (204). Any coach may
+  change any note. A note of another athlete is 404 at this address.
+- **Text:** trimmed, then kept and returned as typed, plain text (never HTML). Empty, over
+  4,000 characters, not text, or holding a NUL character: 400 `{"text": […]}`. A longer note
+  copied from the old text can be edited as long as it doesn't grow.
+- **An archived athlete:** adding, changing or removing is 409
+  `{"code": "athlete_archived", …}`.
+- **`notes` is no longer on the athlete record** (`/api/athletes/` and `/api/athletes/{id}/`);
+  migration 0062 copied each athlete's text into rows and 0063 dropped the column.
+
+### The report PDF (spec 16 Phase 6)
+
+`GET /api/reports/{id}/pdf/` and the athlete's own download draw the board `F_ReportPdf`:
+
+- **Page 1:** a header band, the session's name with its date and time as chips, four
+  numbers (athletes lifted, sets done against the plan, reps counted, the first planned
+  movement's room average), the plan, and every athlete with a completion bar, those short
+  of plan first.
+- **Then one block per athlete:** each set as a card with its velocity and one bar per
+  counted rep. The bar is green in the planned zone, amber outside it, and grey with no
+  zone. Each planned set never done is a dashed "Not done" card.
+- **Every page** has a footer with the report number and "Page n of N".
+
+The blocks start right under the table when page 1 has room, and are packed onto the pages
+after it, each block kept whole (Devin's walk, W8). A one-athlete copy is the same block
+without page 1; when it fits on one page, the page is cut to its content instead of a
+mostly empty letter page. The PDF reads only the frozen report
+through the same reader as the screens. Its totals are the screens' totals
+(`reports.report_summary`), and the plan comes from `reports.planned_movements`. The times
+print in the school's time zone. The page and size limits are unchanged; a report over
+them gets 413.
 
 ### `sets/<id>/complete/` is the only way rep data reaches the database
 

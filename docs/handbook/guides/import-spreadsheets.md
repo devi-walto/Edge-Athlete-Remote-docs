@@ -24,7 +24,8 @@ Jordan Lee,Varsity Football
 Sam Rivera,Varsity Football
 ```
 
-`training_group` is optional, as are `nfc_tag_id` and `notes`.
+`training_group` is optional, as are `nfc_tag_id` and `notes`. A row's `notes` becomes that
+athlete's first note in ANALYTICS → Notes, written by you (at most 4,000 characters).
 
 Upload it again after adding names — people already on the roster are skipped, not
 duplicated. `Lee, Jordan` and `Jordan Lee` are the same person.

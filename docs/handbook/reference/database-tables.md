@@ -85,7 +85,7 @@ instead of the update vanishing.
 ## World 2 — The people
 
 ### `Athlete` — a lifter
-One person who trains: their name, optional notes, an optional NFC tag id (tap-to-identify
+One person who trains: their name, an optional NFC tag id (tap-to-identify
 at a rack), and the groups they currently train with.
 
 An athlete can be in **several groups at once** — a football player might also sit in a
@@ -93,6 +93,8 @@ speed group, and each group runs its own plan. Which plan applies on a given day
 answered by the session itself. Membership is current-state only: adding or removing a
 group never rewrites history, because past sessions and sets stay attached to whatever
 they were created under.
+
+Coaches' notes about them are rows of `AthleteNote` (spec 16 Phase 9), not a column here.
 
 ### `TrainingGroup` — a named subset of athletes who train together
 "Varsity Football", "Freshman Speed".
@@ -682,7 +684,6 @@ A lifter. Optionally carries an NFC tag id for tap-to-identify at a rack.
 | `nickname` | text | max 255 |
 | `nfc_tag_id` | text | **unique**, optional, max 255 |
 | `created_at` | date + time | set on create |
-| `notes` | long text | — |
 | `email` | email | — |
 | `is_simulated` | true/false | default `False` |
 | `is_active` | true/false | default `True` |
@@ -805,6 +806,7 @@ The catalog entry for one movement — the single official identity that every t
 | `tags` | many-to-many → | → `Tag`, reverse: `exercises` |
 | `is_stub` | true/false | default `False` |
 | `barbell` | true/false | default `False` |
+| `velocity_metric` | text | max 4, choices: `VELOCITY_METRICS`, default `MEAN` |
 | `created_at` | date + time | set on create |
 <!-- schema:Exercise:end -->
 
@@ -2154,6 +2156,51 @@ has to be shared by every web worker and survive a restart, so it can't live in 
 **Decisions.** One row per day is locked and counted up before sending, so two sends at once can't
 go over. A log of every email was rejected: it would keep who was emailed and when, which the
 limits don't need. The day is the school's own day, from its subscription's time zone.
+
+:::::
+
+### `AthleteNote`
+
+One note a coach left about an athlete: what they wrote, who, when, and from where. Coaches
+only: no athlete or rack screen reads it (its routes are in `athlete_notes.py`). The text is
+plain text, kept and shown as text, never HTML.
+
+:::::{dropdown} Schema and decisions
+
+<!-- schema:AthleteNote:start -->
+| Column | Type | Notes |
+|---|---|---|
+| `athlete` | link → | → `Athlete`, on delete: `CASCADE`, reverse: `coach_notes` |
+| `text` | long text | — |
+| `author` | link → | → `settings.AUTH_USER_MODEL`, on delete: `SET_NULL`, optional, reverse: `+` |
+| `source` | text | max 16, choices: `SOURCES`, default `WRITTEN` |
+| `session` | link → | → `TrainingSession`, on delete: `SET_NULL`, optional, reverse: `+` |
+| `created_at` | date + time | default `timezone.now` |
+| `edited_at` | date + time | optional |
+
+**Table rules**
+
+- `indexes = [models.Index(fields=['athlete', '-created_at', '-id'], name='athlete_note_newest')]`
+<!-- schema:AthleteNote:end -->
+
+**Why it exists.** Each note is its own row so adding one never rewrites another, and
+each says who wrote it, when, and whether it came from the Notes tab, a Quick Note in a
+Training Session (with that Session), the roster import, or the old single text.
+
+**Decisions.** (spec 16 Phase 9, Devin's walk 2026-12-11.)
+
+- **The old `Athlete.notes` column is gone.** Migration 0062 copied each athlete's text
+  into rows: every paragraph under a Quick Note stamp (`[Dec 10, 4:41 PM] …`) became its
+  own `quick` row at that time in the school's time zone, and the rest one `earlier` row.
+  When the stamps couldn't be read for sure, the whole text became one `earlier` row.
+  Going back rebuilds the text, oldest first. Keeping the column would have left a stale
+  second copy, sent with the roster list that a rack screen reads with no login on a gym box.
+- **No author is guessed** for a copied note: `author` is empty and the screen says
+  "Earlier note". A removed coach's notes stay, with no name.
+- **Any coach may change or remove any note,** as anyone could edit the one text before.
+  An archived athlete's notes are read-only.
+- **The length limit (4,000 characters) is in the routes and the import,** not the column,
+  so a longer note copied from the old text is kept whole.
 
 :::::
 <!-- SCHEMA SECTION END -->
