@@ -1264,6 +1264,25 @@ Joining again returns the same rack. See {doc}`../../journal/core/remote/virtual
 
 :::::
 
+:::::{dropdown} `GET /api/sessions/{id}/link/` · `GET /api/sessions/{id}/link/tablet/` — a session link opened by a coach or a rack tablet
+:name: mc-session-link
+Spec 16c. The link page asks one of these instead of joining when a coach, an administrator or the school's shared login is signed in.
+```json5
+// /link/: coaches and administrators, both installs
+{ "id": 7, "label": "Varsity Lift", "state": "complete",   // ready | live | complete: the session's own
+  "date": "2026-12-10", "started_at": "…", "ended_at": "…",
+  "joined_to": null,                                       // the running session it joined, if it did
+  "report": { "id": 55, "summary": { "athlete_count": 12, "completed_sets": 118,
+                                      "completed_reps": 524, "average_velocity": 0.64 } } }
+// "report": null until it has ended (or if it froze none); "summary": null for a report too old to read
+
+// /link/tablet/: the shared login on a signed-in rack tablet, online only
+{ "label": "Varsity Lift", "date": "2026-12-10", "ended": true }
+```
+- `/link/`: an athlete or the shared login `403`, no login `401`. `/link/tablet/`: anyone but the shared login is refused; a gym box answers `404`. No such session: `404` on both.
+
+:::::
+
 :::::{dropdown} `GET|POST /api/athlete/sensor-code/` — the code for "Add my sensor"
 ```json5
 // POST, no body (Add new sensor), or { "replaces": "ea-169a84" } (Swap, spec 12).
