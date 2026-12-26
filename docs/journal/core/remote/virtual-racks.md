@@ -16,11 +16,11 @@ doesn't bring one back.
 
 | Job | Gym rack | Virtual rack | Where it lives |
 |---|---|---|---|
-| Making the rack | a coach sets up a tablet | **made by the server when the athlete joins** | `services/session_join.py`, `POST /api/sessions/{id}/join/` |
+| Making the rack | the tablet makes its own (a coach set it up, before Nov 16) | **made by the server when the athlete joins** | `services/session_join.py`, `POST /api/sessions/{id}/join/` |
 | Rack number | small numbers (1, 2, 3) | **from 10,000 up** | `VIRTUAL_RACK_BASE` in `models.py` |
 | Who's lifting | tap a name on the rack | **the rack's owner, stored as a fact** | `RackRuntime.owner_athlete` |
-| Who controls the rack | the browser tab holding a 20-second lease | **the athlete's login** | `rack_controller_acquire` |
-| The sensor | a coach links it to the rack | **the athlete's own sensor, attached on join** | `Node.owner` |
+| Who controls the rack | the browser tab holding a short lease (20 seconds then, 45 now) | **the athlete's login** | `rack_controller_acquire` |
+| The sensor | linked to the rack with one rep | **the athlete's own sensor, attached on join** | `Node.owner` |
 | Cleaning up | the rack stays | **released when the session ends** | `RackRuntime.session` |
 
 :::{warning}
@@ -72,7 +72,7 @@ In the gym, a rack is controlled by one browser tab holding a 20-second lease, w
 
 **Why it changed (Oct 17):** online, nobody should land on a rack setup screen. **Now:** the login decides. A coach goes to the coach screens, an athlete to their overview, and a session link (`/session/<id>`) joins straight away. A saved device setting in the browser is ignored online.
 
-**The display view stays coach only.** It reads the room's state, which is coach only. Opening it to athletes would be a server change for a nice-to-have nobody asked for.
+**The display view was coach only at first.** Since then a TV signs in with the common login (Nov 16), and an athlete in the running session can watch the room from their phone.
 
 ## Where it all landed
 
@@ -87,30 +87,23 @@ In the gym, a rack is controlled by one browser tab holding a 20-second lease, w
 
 **Demo data (Oct 30):** phantom lifters (`eactl sim --phantom`) are seeded athletes who join, take their own rack and lift through the same routes a phone uses. A demo school looks alive with no hardware.
 
-## Next: shared racks online (decided, not built)
+## Shared racks online
 
-*Spec 18 · decided Oct 26–27*
+*Decided Oct 26–27 · built Nov 12–16, spec 10 · v0.10.0*
 
-Virtual racks fit athletes training apart, one phone each. A school whose athletes lift together can't use the remote server that way yet: a tablet at a rack, or a TV showing the room, has no login, and online every rack route needs one.
+Virtual racks fit athletes training apart, one phone each. A school whose athletes lift together needed more: a tablet at a rack, or a TV showing the room, has nobody to sign in, and online every rack route needs a login.
 
-**The decision: a common login.** A fourth kind of login beside administrator, coach and athlete, one per school, shared by every rack tablet and TV. Like the others it isn't a stored role. It comes from what the login is attached to. Each device signed in with it gets its own record, so a coach can see them and sign one out.
+The answer was **a common login**, one per school, shared by every rack tablet and TV. How it works is on {doc}`access`; how a tablet then makes its own rack and links a sensor with one rep is on {doc}`../rack-screen`. A sensor can also be claimed for the school instead of an athlete, with the same kind of one-time code.
 
-- **On a tablet:** the normal sign-in, then **Set up this rack** (named "Rack 3" by itself, renamable), then the gym's own rack screen with its check-in list. A small corner button switches the tablet to the room display and back, and asks first.
-- **School sensors:** a sensor can be claimed for the school instead of an athlete, with the same one-time code.
-- **Pairing confirms itself with one rep:** pick a sensor and a 60-second countdown says "Do one rep with the bar". No rep, no link.
-- **Everything can also be set up from the coach's Room Layout.** Only signing a tablet in has to happen on the tablet.
-- **The risk of a shared password is accepted.** Anyone who knows it can check athletes in and log sets during a session. If it's misused, a coach resets it and every device signs in again.
-
-The rack routes keep their numbers, so they stay as they are; only who may use them online changes. Virtual racks don't change at all. The local install moves to the same naming and pairing later, minus the login.
+The rack routes kept their numbers; only who may use them online changed. Virtual racks didn't change at all.
 
 ## Things I passed on
 
 - **The gym's recover step on a virtual rack.** Only one person can be at it.
-- **A display view for athletes.** See above.
 - **One phone shared by two athletes.** Out of scope for now.
 
 ## What it cost
 
 - **Two lease rules** (gym tab vs. login), so rack-control changes get tested on both.
 - **Rack numbers aren't a count.** Rack 10,003 doesn't mean there are 10,003 racks.
-- **Every virtual rack has exactly one owner.** Athletes sharing a bar online need the common login above, which isn't built yet.
+- **Every virtual rack has exactly one owner.** Athletes sharing a bar online use a shared rack instead.

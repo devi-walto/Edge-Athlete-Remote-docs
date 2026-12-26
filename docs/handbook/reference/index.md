@@ -21,7 +21,7 @@ Exact shapes, for looking things up. Don't read these front to back.
 : Who may reach what on a local install and online, how stored text is kept safe, the request-body and sign-in limits, the broker's topic rules, and the tests that guard each one.
 
 **{doc}`performance`**
-: What one school's server can carry, the query budgets the tests pin per route, the rules that keep busy routes flat, and how to measure with the baseline command and the load test.
+: How fast one school's server answers, the query budgets the tests pin per route, the rules that keep busy routes flat, and how to measure with the baseline command and the load test.
 
 **{doc}`versions`**
 : What the version numbers mean, when each part moves, and what `1.0.0` means (the first complete MVP). Short.

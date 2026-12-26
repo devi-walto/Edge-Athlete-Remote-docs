@@ -11,7 +11,7 @@ necessary.
 
 # Access
 
-*Oct 5 – Oct 20, 2026 · specs 01, 03, 05; the common login added Nov 12–16, spec 10*
+*Oct 5 – Oct 20, 2026 · specs 01, 03, 05; the common login added Nov 12–16, spec 10; coaches' login links Dec 24, spec 17; new sign-in limits Dec 26, spec 18.2*
 
 ## Tool changes at a glance
 
@@ -20,7 +20,7 @@ necessary.
 | Who's a coach | anyone logged in | **a login attached to a coach profile** (no stored role) | {doc}`../../../handbook/reference/api` |
 | Athlete logins | none | **login links** a coach sends | `AthleteLoginLink` |
 | One-time secrets (setup code, login links, sensor codes) | — | **one shared file** that makes, hashes and checks all of them | `services/one_time_secrets.py` |
-| Sign-in limit | nginx: 10 sign-in tries a minute | **Django**, remote only: 10 *wrong* tries a minute per address | `coach_auth.py` |
+| Sign-in limit | nginx: 10 sign-in tries a minute | **Django**: only *wrong* tries count, and past a limit the page does a small sum before each try | `attempt_limits.py` |
 | Staying signed in | 8-hour sign-in, never renewed | **simplejwt refresh tokens**: athletes 30 days, coaches 7 | `coach_auth.py`, `settings.py` |
 
 :::{warning}
@@ -53,14 +53,14 @@ The coach shares one link in the video call's chat. The athlete opens it and pic
 
 ## Where I landed: two links, two jobs
 
-**The login link says who you are.** Every athlete on the coach's roster has one button: **Send login link.** The coach sends it to that athlete directly, by text or DM. The athlete opens it and sets a username and password. Forgot it? The coach presses the same button again.
+**The login link says who you are.** Every athlete on the coach's roster has one button: **Send login link.** The coach sends it to that athlete directly, by text or DM. The athlete opens it and sets a username and password. Lost their phone, or forgot the password? The coach sends another.
 
-A link replaces the login, never the data. Every set, max and report stays where it was, so resending is always safe. Since whoever opens it *becomes* that athlete, it's treated like a password:
+A link touches the login, never the data. Every set, max and report stays where it was, so resending is always safe. Since whoever opens it *becomes* that athlete, it's treated like a password:
 
 - **Single use, 3 days.** A newer link cancels an older one.
 - **The secret goes after a `#`** (`https://<school>/login-link#<lookup>.<secret>`). Browsers never send that part to the server, so it never shows up in a request log, and the page wipes it from the address bar once read.
-- **Using a link signs the old login out everywhere.** If an old password leaked, the reset locks the other person out.
-- **The coach sees each athlete's state** (not linked, link sent, linked) and can unlink if the wrong person claimed it.
+- **There are two kinds now.** A login link signs an athlete who already has a login back in and leaves their password alone. A **reset link** (24 hours) sets a new password and signs every other device out, so if an old password leaked, the other person is locked out.
+- **The coach sees who has a login** and can remove it if the wrong person claimed it.
 
 **The session link says which session.** It isn't a secret. The server only lets you in if your login is linked to an athlete who's on that session's roster, or in a training group that's part of it. Everyone else is turned away, logged in or not.
 
@@ -70,7 +70,7 @@ A link replaces the login, never the data. Every set, max and report stays where
 
 **Once they're in, the server makes them a rack.** That's its own page: {doc}`virtual-racks`.
 
-**What an online athlete sees.** Only themselves, in the live room. Their program's results are open to them, filtered to themselves by default, the same as the wall in the gym. The wall that matters is *between* programs, and that one is a separate database per school ({doc}`databases`).
+**What an online athlete sees.** Their own numbers on their own pages, and the live room while they're in the session, the same as the wall in the gym. The wall that matters is *between* programs, and that one is a separate database per school ({doc}`databases`).
 
 ## How the server tells logins apart
 
@@ -79,9 +79,11 @@ Nothing stores a role. A login attached to a coach profile is a coach. With the 
 The coach side is work Braydon did on the team repository, brought in and built the same way for both installs:
 
 - **One coach role.** Every coach can do everything. "Head coach" is only a label on a training group.
-- **One administrator flag.** It does one thing: create, reset, switch off and promote coach logins. There's always at least one.
+- **One administrator flag.** It covers running the school's account: inviting, resetting, switching off and promoting coaches, exporting the school's data, and its subscription. There's always at least one.
+- **Administrators have an order** (Dec 26, spec 17.1). Nobody can change a login that was an administrator before theirs, so one stolen login can't lock the others out.
+- **Coaches join with a one-time login link** (Dec 24, spec 17), or a typed code on a gym box. It replaced temporary passwords.
 - **A one-time setup code** printed on the machine claims a new install, so the first visitor can't make themselves the administrator. Online, I hand the code to the school's coach.
-- **No public sign-up.** The well-known demo login refuses to exist outside development, since its password is in the repo.
+- **No public sign-up.** The development login refuses to exist outside development.
 
 **The demo is its own school**, with its own database and fake athletes. A demo coach inside a real school would see real athletes, because a coach login says who's coaching, not what they can see.
 
@@ -106,7 +108,7 @@ The coach side is work Braydon did on the team repository, brought in and built 
 
 ## Things I passed on
 
-- **Password recovery by email.** I'd have to collect and verify an email for every athlete, for a recovery path the coach already has.
+- **Athletes recovering a password by themselves, by email.** I'd have to collect and verify an email for every athlete, for a recovery path the coach already has. (Since Nov 29 a coach *can* email a link instead of texting it.)
 - **Athletes signing themselves up.** The roster would fill with records the coach didn't make.
 - **Athlete logins at the gym rack.** Tapping a name already answers "who's lifting," and logins cost forgotten passwords between sets.
 - **An "invite the whole group" button.** Once athletes are linked, the session link plus their group already lets in exactly the right people.

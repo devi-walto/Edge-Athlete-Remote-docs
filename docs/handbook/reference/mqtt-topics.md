@@ -65,10 +65,10 @@ flowchart LR
 
 | | Local install | Remote server |
 |---|---|---|
-| Sensors and Django | plain MQTT, port **1883**, anyone on the base station's Wi-Fi | sensors: **`wss://<school>/sensors`**, each with its own token, publishing only its own `edgeathlete/node/<id>/pulse` and `rep`. Django and the workers: 1883, inside the cluster only |
-| Browsers | MQTT over WebSockets, port **9001**, listen only: the four topics in the next column plus `system/wifi` | **`wss://<school>/mqtt`**, no login, listen only: `dashboard/state`, `node/+/rep`, `node/+/pulse`, `rack/command` |
+| Sensors and Django | plain MQTT, port **1883**, on the base station's own Wi-Fi | sensors: **`wss://<school>/sensors`**, each with its own token, publishing only its own `edgeathlete/node/<id>/pulse` and `rep`. Django and the workers: 1883, inside the cluster only |
+| Browsers | MQTT over WebSockets, port **9001**, listen only: the four topics in the next column plus `system/wifi` | **`wss://<school>/mqtt`**, listen only: `dashboard/state`, `node/+/rep`, `node/+/pulse`, `rack/command` |
 
-**Who can read what.** The browsers' listener has no login, on either install, so treat anything on those topics as public. Since spec 15b none of them carries an athlete's name or id: a rep or pulse has a sensor id and numbers, a room change has a revision, a rack command has a rack number or a screen's id. Screens fetch names from the API, behind its own access rules. The rules files are `mosquitto/browser.acl` (local) and `k8s/app/base/browser.acl` (online). A sensor paired online before spec 15b keeps its older grant to everything under its own `node/<id>/` until it's paired again, so it can still send `motion`; no screen can read it.
+**What may go on the broker.** Never an athlete's name or id. On the topics screens hear, a rep or pulse has a sensor id and numbers, a room change has a revision, a rack command has a rack number or a screen's id. Screens fetch names from the API, behind its own access rules. The rules files are `mosquitto/browser.acl` (local) and `k8s/app/base/browser.acl` (online).
 
 **Rules for every message:** JSON, every topic under `edgeathlete/`, timestamps in ISO 8601 UTC (`"2026-07-07T07:23:55Z"`), and **no athlete names or ids**. The screens look those up through the API.
 
@@ -121,7 +121,7 @@ flowchart LR
 
 **How it travels:** QoS 0.
 
-**Who hears it:** nothing. It was meant for a live speed readout on the rack screen. Since spec 15b the screens' listener may not subscribe to it, and the broker refuses it from a sensor paired since then.
+**Who hears it:** nothing. It was meant for a live speed readout on the rack screen. Since spec 15b the screens' listener may not subscribe to it. A sensor online is only allowed to send its pulse and its reps.
 
 ```json5
 { "node_id": "ea-169a84", "event_type": "motion", "velocity": 0.412, "timestamp": "2026-07-07T07:23:55Z" }
@@ -145,7 +145,7 @@ flowchart LR
   "event_id": "6f1c…", "occurred_at": "2026-07-07T07:23:55Z" }
 ```
 
-Until spec 15b, Django also sent a `leaderboard_update` here after every completed set, with the athlete's name, id and numbers. Nothing listened to it, and anyone could read it online. It's gone.
+Until spec 15b, Django also sent a `leaderboard_update` here after every completed set, with the athlete's name, id and numbers. Nothing listened to it. It's gone.
 
 :::::
 
@@ -173,12 +173,12 @@ Until spec 15b, Django also sent a `leaderboard_update` here after every complet
 ```json5
 { "type": "wifi_password_changing", "password": "the-new-password" }
 ```
-- **It puts the password on the broker in the clear.** Anything on the gym's Wi-Fi can read it. That's an accepted trade on a closed network with trusted screens.
+- **Local only.** It never exists online.
 
 :::::
 
 :::::{dropdown} Removed in spec 15b: `rack/{n}/state` and `coach/state`
-**`edgeathlete/rack/{n}/state`** carried Start Set, End Set and Back to set, each with the athlete's name and id. No screen listened to it, and online anyone could read it, so spec 15b removed it. The rack screen and the room learn about sets from the API and `dashboard/state`.
+**`edgeathlete/rack/{n}/state`** carried Start Set, End Set and Back to set, each with the athlete's name and id. No screen listened to it, so spec 15b removed it. The rack screen and the room learn about sets from the API and `dashboard/state`.
 
 **`edgeathlete/coach/state`** was reserved for a fatigue alert and never sent. Its unused publisher is gone too. A new topic needs a line in both `browser.acl` files before any screen can hear it, and must carry no athlete names or ids.
 

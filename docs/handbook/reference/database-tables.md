@@ -57,8 +57,8 @@ and can't find it, that's the design working.
 
 ### `Node` — the sensor on the barbell
 The device (an ESP32 with a motion sensor) clamped to a bar. It's what actually measures
-bar speed. Each node has a permanent name (`node_id`), and a coach assigns it to a
-physical rack by setting its `rack_number`. It reports its own health every few seconds —
+bar speed. Each node has a permanent name (`node_id`), and it's linked to a rack
+(`rack_number`) by one rep: pick it on the rack's tablet or in Room Layout, then lift. It reports its own health every few seconds —
 battery, signal, when it was last heard from. It can also carry a list of movements its
 rack is *physically capable* of; that filters what the tablet offers, and never blocks a
 set.
@@ -67,14 +67,14 @@ set.
 
 ### `RackScreen` — the tablet standing at a rack
 The touchscreen at each rack showing the live workout. Like the node, it has its own
-permanent id (`device_id`, created by the browser on first setup) and a `rack_number` a
-coach assigns.
+permanent id (`device_id`, created by the browser on first setup) and a `rack_number`,
+which it gets when it makes its own rack.
 
 > **The single most important "gotcha" in the whole system:** the sensor (`Node`) and the
 > tablet (`RackScreen`) are **two completely separate things**. They are *not* linked in
-> the database. The only thing that connects them is that a coach put them at the **same
-> rack number**. So "Rack 3" is really "whatever sensor a coach called Rack 3" plus
-> "whatever tablet a coach called Rack 3" — assigned independently.
+> the database. The only thing that connects them is that both carry the **same rack
+> number**. So "Rack 3" is really "whichever sensor is linked to rack 3" plus "whichever
+> tablet made rack 3". Either can be swapped without the other.
 
 ### `MonitoringEvent` — "something changed, tell the wall display"
 A durable note that the room state moved. It's written the instant something happens, and
@@ -110,9 +110,20 @@ Real weight rooms put several people on one group: a head coach plus assistants.
 the table that says so, with a `role` on each row.
 
 > ⚠️ **Being listed here is a statement, not a permission.** Nothing in the API asks this
-> table whether a write is allowed — any logged-in coach can still do anything. That is a
-> deliberate choice ("filter, not fence"), so **don't read a row here as authorization**
-> until something actually enforces it. See SPEC §9.
+> table whether a write is allowed: every coach can open and change every group. That is a
+> deliberate choice ("filter, not fence"), so **don't read a row here as authorization**.
+
+**"Assigned to me" is worked out from here, never stored (spec 17).** This table is the only place a
+coach's work is written down. Everything else hangs off a group: a program belongs to one
+group, a Calendar slot to one program, a Training Session to the programs on it (or, for a
+Quick Training Session with no program, to the groups its athletes are in), an athlete to
+the groups they're in. So a coach's groups, programs, Calendar slots, sessions and athletes
+are followed along that chain each time they're asked for (`services/coach_scope.py`), and
+the lists answer `?coach=me` with `assigned` and `coaches` on each item. A copy stored on each
+program or session would drift the first time a group changed hands. Coaches hang off the
+group, not the program: a new program for the same group needs nothing assigned. The one
+stored copy is a finished day's report, which freezes the session's coach names when the
+day ends, because a report keeps saying what was true that day.
 
 ### `Tag` — labels for grouping movements
 Simple labels hung on exercises — "lower body", "push" — so movements can be filtered.
@@ -203,7 +214,7 @@ gets the plans of their own Groups. **Quick** sessions (spec 15 Phase 2) are ope
 SESSION with hand-picked athletes and nothing on the Calendar. A quick session's day is a
 copy of a day already built, in a program with no block behind it. That day goes to
 everyone on the roster, whatever their Groups. The copied day remembers the Block or
-Program day it came from. Spec 22 adds **make-up** to the same list.
+Program day it came from.
 
 ### `SessionParticipation` — which group is running which day
 The join that lets many groups share one session, each pointing at its own program and the
@@ -315,18 +326,18 @@ confusion:
 | Old table | What happened |
 |---|---|
 | `Program` | The per-athlete plan, one typed weight per person per movement. Replaced by the block/program hierarchy: a plan now belongs to a **group** and stores a **percent**. Dropped in migration `0011`. |
-| `Session` | Renamed `TrainingSession` in migration `0012`, so the name says which of the four "session-ish" ideas it is. Full rename list in the P9 rename list. |
+| `Session` | Renamed `TrainingSession` in migration `0012`, so the name says which of the four "session-ish" ideas it is. |
 
-*The 24 tables above are the current model. If it changes, the source of truth is
-`django/event_handler/models.py` — keep this overview
-in step with it.*
+*The tour covers the training tables. The rest (logins, sensors' codes, subscriptions, usage
+and exports) are further down with their own notes: 48 tables in all. The source of truth is
+`django/event_handler/models.py`; keep this overview in step with it.*
 
 ::::::
 
 ## How it all connects
 
-Every table below sits somewhere on this. For a plain-English tour of each one, see
-{doc}`database-tables`.
+The training tables below sit on this. For a plain-English tour of each one, open the
+dropdown at the top of this page.
 
 ```{include} ../../_erd.md
 :parser: myst
@@ -346,7 +357,7 @@ Two deliberate exclusions, both documented in that file:
   and keeping the tuning file short is what keeps it findable.
 - **The rep colour threshold cannot move.** The tablet computes each rep's colour and
   sends it; the server only stores what it was told. There is no second copy to change.
-  Moving it means editing the frozen rack contract *and* accepting that every colour
+  Moving it means changing the rack screen *and* accepting that every colour
   already stored was computed under the old rule.
 
 ## Who computes what
@@ -357,9 +368,9 @@ Getting this wrong is the most likely way two parts disagree.
 
 | Field | Who computes it | How |
 |---|---|---|
-| `velocity_color` | **the rack tablet**, per rep | Compare the rep's velocity to the *exercise's* velocity zone (`velocity_zone_min/max`), sourced from `session_exercises[]` in the `GET /api/sessions/active/` response the tablet already fetched once at rack-assignment time (Phase 10/11) — **not** `GET /api/prescriptions/`, which the v2 rack-screen flow no longer calls. `green` = on target, `yellow` = dropping, `red` = fatigued. Included when the tablet sends the set-complete body. |
+| `velocity_color` | **the rack tablet**, per rep | Compare the rep's speed (mean or peak, whichever its movement is judged by) to the movement's velocity zone (`velocity_zone_min/max`), which came with the athlete's day view. `green` = on target, `yellow` = dropping, `red` = fatigued. Included when the tablet sends the set-complete body. |
 | `rep_number` (saved) | **the rack tablet** | Numbered `1..N` within the set. The tablet owns set boundaries, so it assigns the authoritative number; the node's `rep_number` is only advisory ordering. |
-| `is_velocity_pr` | **Django**, at set-complete | `true` if this set's `peak_velocity` beats the athlete's previous best for that exercise. |
+| `is_velocity_pr` | **Django**, at set-complete | `true` if this set is the athlete's fastest for that exercise, by the speed it's judged by (mean, or peak for the Olympic lifts). A set with no measured speed never is. |
 | `is_weight_pr` | **Django**, at set-complete | `true` if this set's `weight_lbs` beats the athlete's previous heaviest for that exercise. |
 
 ## One session, several groups — and an athlete in two of them
@@ -407,7 +418,7 @@ nothing else. Nobody configured anything per athlete.
   programs. It would also have put the group on the wrong side of the join that
   everything above depends on.
 - **A session that belongs to one group.** Then two groups in the room at once would be
-  two sessions, and only one training day can be open at a time.
+  two sessions, each with its own racks to run.
 - **Listing a shared movement twice.** Progress is counted per movement. A duplicate
   makes the same completed sets show up twice and corrupts the set counter the rack
   screen relies on.
@@ -421,10 +432,9 @@ nothing else. Nobody configured anything per athlete.
 - **An athlete's plan for the day is stored nowhere.** It is worked out each time it
   is asked for. "Why is his squat at 70%?" can only be answered by looking at both
   programs. What was actually prescribed is frozen into the daily report when the day ends.
-- **It only happens if both programs are on the session.** The server has supported
-  that from the start; the coach's screens have not. Setting a day up from the calendar
-  puts one program on the session, and nothing in the interface adds a second. Until
-  that is built, the demo seed command is the only thing that produces a shared session.
+- **It only happens if both programs are on the session.** Setting a day up from the Calendar
+  asks which of the Groups training that day will be in the room together, and puts each one's
+  program on the same session. Groups are never combined just for sharing a date.
 - **"Bigger group first" is a rule of thumb.** It is right for a team lift followed by
   position work, and it is the first thing to revisit if a coach wants to set the order.
 
@@ -454,7 +464,7 @@ The physical things in the gym, and the screens standing at them.
 
 ### `Node`
 
-An ESP32 + sensor unit on a rack. Identified by node_id; a coach links it to a physical rack via rack_number. Its live fields are updated by frequent mqtt pulses.
+An ESP32 + sensor unit on a rack. Identified by node_id; one rep links it to a rack (rack_number). Its live fields are updated by frequent mqtt pulses. It may belong to an athlete (online) or to the school.
 
 :::::{dropdown} Schema and decisions
 
@@ -471,6 +481,7 @@ An ESP32 + sensor unit on a rack. Identified by node_id; a coach links it to a p
 | `battery_level` | whole number | optional |
 | `signal_strength` | whole number | optional |
 | `last_seen` | date + time | optional |
+| `disconnected_at` | date + time | optional |
 | `is_active` | true/false | default `True` |
 | `is_simulated` | true/false | default `False` |
 | `allowed_exercises` | many-to-many → | → `Exercise`, reverse: `allowed_on_nodes` |
@@ -484,7 +495,7 @@ An ESP32 + sensor unit on a rack. Identified by node_id; a coach links it to a p
 **Decisions.** `allowed_exercises` is a **hardware fact, not a schedule** — what this
 sensor's rack is physically able to run. It **filters** what the tablet offers and is
 never enforced by rejecting a set, so a mislabelled rack cannot block an athlete
-mid-session (merge canon D9). Empty means unrestricted, so it costs a normal rack
+mid-session. Empty means unrestricted, so it costs a normal rack
 nothing.
 
 Two constraints carry weight. `node_one_per_assigned_rack` is what makes
@@ -494,15 +505,15 @@ scoped to non-null rack numbers so any number of nodes can sit unassigned on the
 part of an MQTT topic at that point, so it has to be topic-safe, but an unassigned node
 imported from anywhere is left alone.
 
-`acquisition_kind` lives **per node**, not as a global setting. That is what lets MQTT
-sensors and WT901 Bluetooth sensors run in the same room at the same time; a system-wide
-switch would have forced a gym to choose one transport for every rack.
+`acquisition_kind` says how a sensor talks. Every sensor today uses MQTT over Wi-Fi. The other
+value marks a retired WT901 Bluetooth sensor: its row is kept, switched off, because finished
+sets remember the sensor that measured them.
 
 :::::
 
 ### `RackScreen`
 
-A tablet PWA standing at a rack. Its device_id is generated in the browser on first setup; rack_number is null until a coach assigns it. Separate from Node — a screen and its sensor are assigned independently.
+A tablet standing at a rack. Its device_id is generated in the browser on first setup; rack_number is null until the tablet makes its rack. Separate from Node: a screen and its sensor are swapped independently.
 
 :::::{dropdown} Schema and decisions
 
@@ -523,12 +534,12 @@ A tablet PWA standing at a rack. Its device_id is generated in the browser on fi
 
 
 **Decisions.** The screen and its sensor are **not linked in the database**, and an FK
-between them was rejected. The only thing tying them together is that a coach gave both
-the same `rack_number`, assigned independently.
+between them was rejected. The only thing tying them together is that both carry the same
+`rack_number`.
 
 This is the single most common source of confusion in the schema, so it is worth saying
-plainly: "Rack 3" is *whatever sensor a coach called Rack 3* plus *whatever tablet a
-coach called Rack 3*. The reason to keep them apart is that they fail apart — a tablet
+plainly: "Rack 3" is *whichever sensor is linked to rack 3* plus *whichever tablet made
+rack 3*. The reason to keep them apart is that they fail apart — a tablet
 can be swapped without touching the sensor, and a dead sensor can be replaced without
 re-provisioning the tablet.
 
@@ -687,8 +698,14 @@ A lifter. Optionally carries an NFC tag id for tap-to-identify at a rack.
 | `email` | email | — |
 | `is_simulated` | true/false | default `False` |
 | `is_active` | true/false | default `True` |
+| `deactivated_at` | date + time | optional |
+| `deleted_at` | date + time | optional |
 | `user` | one-to-one → | → `settings.AUTH_USER_MODEL`, on delete: `SET_NULL`, optional, reverse: `athlete` |
 | `training_groups` | many-to-many → | → `TrainingGroup`, reverse: `athletes` |
+
+**Table rules**
+
+- `constraints = [models.CheckConstraint(condition=models.Q(deleted_at__isnull=True) | models.Q(is_active=False), name='deleted_athlete_is_not_active')]`
 <!-- schema:Athlete:end -->
 
 
@@ -753,7 +770,7 @@ question is "who may run this".
 
 ### `TrainingGroupCoach`
 
-Which staff run a TrainingGroup, and in what capacity. A join table rather than a field on TrainingGroup because a real weight room puts several people on one group — a head coach plus assistants — and a single FK can only ever name one of them. That FK is what this replaced; its value was carried over as the head coach of each group it named. ⚠️ Being listed here is currently a STATEMENT, not a permission. Nothing in the API asks this table whether a write is allowed — `IsCoach` still means "is authenticated", same as before. The canon calls this filter-not-fence, and it is deliberate: recording who runs what is useful on its own, and a real boundary can be added on top later without undoing any of this. Do not read a row here as authorization until something actually enforces it.
+Which staff run a TrainingGroup, and in what capacity. A join table rather than a field on TrainingGroup because a real weight room puts several people on one group — a head coach plus assistants — and a single FK can only ever name one of them. That FK is what this replaced; its value was carried over as the head coach of each group it named. ⚠️ Being listed here is currently a STATEMENT, not a permission. Nothing in the API asks this table whether a write is allowed — every coach may change every group. The canon calls this filter-not-fence, and it is deliberate: recording who runs what is useful on its own, and a real boundary can be added on top later without undoing any of this. Do not read a row here as authorization until something actually enforces it.
 
 :::::{dropdown} Schema and decisions
 
@@ -777,8 +794,8 @@ carried over as the head coach of each group it named, so nothing was lost in th
 change.
 
 ⚠️ **Being listed here is a statement, not a permission.** Nothing in the API asks this
-table whether a write is allowed — `IsCoach` still means "is authenticated". The canon
-calls this **filter-not-fence**, and it is deliberate: recording who runs what is useful
+table whether a write is allowed: every coach may change every group. We
+call this **filter-not-fence**, and it is deliberate: recording who runs what is useful
 on its own, and a real boundary can be added on top later without undoing any of this.
 Do not read a row here as authorization until something actually enforces it.
 
@@ -789,13 +806,58 @@ list.
 
 :::::
 
+### `AthleteNote`
+
+One note a coach left about an athlete: what they wrote, who, when, and from where. Coaches
+only: no athlete or rack screen reads it (its routes are in `athlete_notes.py`). The text is
+plain text, kept and shown as text, never HTML.
+
+:::::{dropdown} Schema and decisions
+
+<!-- schema:AthleteNote:start -->
+| Column | Type | Notes |
+|---|---|---|
+| `athlete` | link → | → `Athlete`, on delete: `CASCADE`, reverse: `coach_notes` |
+| `text` | long text | — |
+| `author` | link → | → `settings.AUTH_USER_MODEL`, on delete: `SET_NULL`, optional, reverse: `+` |
+| `source` | text | max 16, choices: `SOURCES`, default `WRITTEN` |
+| `session` | link → | → `TrainingSession`, on delete: `SET_NULL`, optional, reverse: `+` |
+| `created_at` | date + time | default `timezone.now` |
+| `edited_at` | date + time | optional |
+
+**Table rules**
+
+- `indexes = [models.Index(fields=['athlete', '-created_at', '-id'], name='athlete_note_newest')]`
+<!-- schema:AthleteNote:end -->
+
+**Why it exists.** Each note is its own row so adding one never rewrites another, and
+each says who wrote it, when, and whether it came from the Notes tab, a Quick Note in a
+Training Session (with that Session), the roster import, or the old single text.
+
+**Decisions.** (spec 16 Phase 9, Devin's walk 2026-12-11.)
+
+- **The old `Athlete.notes` column is gone.** Migration 0062 copied each athlete's text
+  into rows: every paragraph under a Quick Note stamp (`[Dec 10, 4:41 PM] …`) became its
+  own `quick` row at that time in the school's time zone, and the rest one `earlier` row.
+  When the stamps couldn't be read for sure, the whole text became one `earlier` row.
+  Going back rebuilds the text, oldest first. Keeping the column would have left a stale
+  second copy, sent with the roster list that a rack screen reads with no login on a gym box.
+- **No author is guessed** for a copied note: `author` is empty and the screen says
+  "Earlier note". A removed coach's notes stay, with no name.
+- **Any coach may change or remove any note,** as anyone could edit the one text before.
+  A deactivated athlete's notes are read-only.
+- **The length limit (4,000 characters) is in the routes and the import,** not the column,
+  so a longer note copied from the old text is kept whole.
+
+:::::
+
 ## The movement catalog
 
 The shared vocabulary every plan and every set points at.
 
 ### `Exercise`
 
-The catalog entry for one movement — the single official identity that every training plan, set, and reference max points at, instead of each one hand-typing the name. This is what stops "Back Squat" and "back squat" from drifting into two different movements. `is_stub` marks a row auto-created from an unrecognized import that a coach hasn't confirmed yet (used later, Phase 6).
+The catalog entry for one movement — the single official identity that every training plan, set, and reference max points at, instead of each one hand-typing the name. This is what stops "Back Squat" and "back squat" from drifting into two different movements.
 
 :::::{dropdown} Schema and decisions
 
@@ -819,10 +881,9 @@ months.
 
 `name` is globally unique, which is what makes that guarantee hold.
 
-`is_stub` marks a row auto-created from an unrecognized import that a coach has not
-confirmed yet. An import that hit an unknown movement could have been rejected outright;
-creating a stub instead means the import completes and the cleanup is a separate, calmer
-job.
+`is_stub` was meant for movements an import didn't recognise. Nothing sets it: an import that
+meets an unknown movement stops at that row and offers the closest matches, so a misspelling
+never becomes a movement.
 
 :::::
 
@@ -889,7 +950,7 @@ Reusable training, written once and redeployed.
 
 ### `TrainingBlock`
 
-A reusable, timeless TEMPLATE a coach designs once and redeploys (tweak last year's block, run it again next year). Deliberately has no group and no dates — those only exist once a TrainingProgram instantiates it. ⚠️ This name is intentionally the OPPOSITE of the old, retired meaning ("Block" used to be a dated phase owned by a group) — here it's purely the template. Carries a duration/cadence so a future calendar-generator feature can auto-place sessions from it later. That generator isn't built yet — this just keeps the door open without inventing more structure than needed today.
+A reusable, timeless TEMPLATE a coach designs once and redeploys (tweak last year's block, run it again next year). Deliberately has no group and no dates — those only exist once a TrainingProgram instantiates it. ⚠️ This name is intentionally the OPPOSITE of the old, retired meaning ("Block" used to be a dated phase owned by a group) — here it's purely the template. Carries how many weeks it runs and which weekdays it trains; scheduling a program reads both to work out the dates.
 
 :::::{dropdown} Schema and decisions
 
@@ -1237,7 +1298,7 @@ longer exists is meaningless, so it goes with it.
 
 ⚠️ **Slots are frozen once generated.** Editing the block's cadence afterwards moves
 nothing that already exists — the same independence rule a deployed program follows. A
-coach wanting a new cadence deploys again.
+coach wanting a new cadence creates and schedules another program.
 
 One slot per program per day stops a double-run of the generator quietly doubling a
 calendar. ⚠️ It also means moving a slot **onto** an occupied date is refused rather than
@@ -1300,7 +1361,7 @@ participation row.
 
 ### `SessionParticipation`
 
-The join between a shared session and one group's program — this is what lets many groups be on the same session at once instead of a session belonging to just one group. Deliberately carries NO snapshot blob: what was actually performed already lives in Set/Rep, and what was prescribed gets frozen for the whole session by DailyReport at end-of-day. Storing a third copy here would be two write paths for one guarantee (see merge canon D14).
+The join between a shared session and one group's program — this is what lets many groups be on the same session at once instead of a session belonging to just one group. Deliberately carries NO snapshot blob: what was actually performed already lives in Set/Rep, and what was prescribed gets frozen for the whole session by DailyReport at end-of-day. Storing a third copy here would be two write paths for one guarantee.
 
 :::::{dropdown} Schema and decisions
 
@@ -1323,7 +1384,7 @@ The join between a shared session and one group's program — this is what lets 
 **Decisions.** Deliberately carries **no snapshot blob**. What was actually performed
 already lives in `Set` and `Rep`, and what was prescribed gets frozen for the whole
 session by `DailyReport` at end of day. Storing a third copy here would be two write
-paths for one guarantee (merge canon D14) — and two write paths eventually disagree.
+paths for one guarantee — and two write paths eventually disagree.
 
 `PROTECT` on the program, so a program that a session has actually run cannot be deleted
 out from under it.
@@ -1395,7 +1456,7 @@ lift. It has to be a completed set — `ended_at` and `weight_lbs` — to move t
 but that same shape would otherwise count as genuine work. So every read over `Set` rows
 must consciously include or exclude it: these feed `last_weight_lbs` **only**, and are
 excluded from set counts, "resting" status, analytics, `has_data`/`is_makeup`, and
-reports. Merge canon D15 has the exhaustive list. **Do not add a `Set` read without
+reports. **Do not add a `Set` read without
 deciding this.**
 
 `weight_lbs` is stored here — unlike the plan, which stores only a percent — because this
@@ -1406,7 +1467,7 @@ makes weight PRs and load-velocity analysis possible.
 
 ### `Rep`
 
-One completed rep inside a set. Written only in bulk by the set-complete endpoint. velocity_color is the green/yellow/red zone read for the rep.
+One completed rep inside a set. Written only in bulk by the set-complete endpoint. velocity_color is the green/yellow/red zone read for the rep. Every rep the sensor sent is kept, but only some count: `counts` says which, and `count_reason` says why not.
 
 :::::{dropdown} Schema and decisions
 
@@ -1591,6 +1652,323 @@ works without it, just slower.
 
 :::::
 
+## Logins and one-time codes
+
+Who can sign in, and the links and codes that let them.
+
+### `InstallationSetup`
+
+Persistent, locked first-run marker; never inferred from a deleted account. Enrollment also needs a secret that only someone with access to the base station itself can obtain, otherwise whoever loads the website first claims the installation. `setup_code_hash` holds a one-way hash of a short, locally-issued code — never the code itself — so a database leak does not hand out the claim token. The code expires and is cleared on first success.
+
+:::::{dropdown} Schema and decisions
+
+<!-- schema:InstallationSetup:start -->
+| Column | Type | Notes |
+|---|---|---|
+| `completed_at` | date + time | optional |
+| `setup_code_hash` | text | max 255, default `''` |
+| `setup_code_created_at` | date + time | optional |
+| `setup_code_expires_at` | date + time | optional |
+| `sync_id` | uuid | default `uuid.uuid4` |
+| `founding_admin` | link → | → `settings.AUTH_USER_MODEL`, on delete: `PROTECT`, optional, reverse: `+` |
+<!-- schema:InstallationSetup:end -->
+
+**Why it exists.** One row says whether this install has been claimed, and holds the one-time
+setup code while it's waiting. It also names the founding administrator, and gives the install an
+id of its own (`sync_id`), which an export carries.
+
+**Decisions.** Whether an install is claimed is never worked out from "are there any logins":
+deleting one would open the setup screen to the next visitor. The code is kept only as a one-way
+hash. The founding administrator is never sent to a browser.
+
+:::::
+
+### `CoachProfile`
+
+The mark that a login is a coach's (roles.py), and since when it has been an administrator. It used to carry a "change your temporary password" flag; spec 17 Phase 4 replaced temporary passwords with one-time login links and codes (`CoachLoginCode`), so a login is never half finished and the flag went (migration 0064).
+
+:::::{dropdown} Schema and decisions
+
+<!-- schema:CoachProfile:start -->
+| Column | Type | Notes |
+|---|---|---|
+| `user` | one-to-one → | → `auth.User`, on delete: `CASCADE`, reverse: `coach_profile` |
+| `first_admin_at` | date + time | optional |
+| `nickname` | text | max 60, default `''` |
+<!-- schema:CoachProfile:end -->
+
+**Why it exists.** Which logins are coaches, kept apart from which are athletes. Since spec 17.1
+also the first time each one ever became an administrator, because nobody may change a login that
+was one before them.
+
+**Decisions.** The time is written once and never cleared, so demoting someone and making them
+an administrator again can't move them down the order. It never goes to a browser. Rejected: only
+marking one founding administrator as untouchable, which left every later one equal.
+
+A nickname (spec 20.1) shows only on the lines that say who coaches a group, to coaches and to the
+athletes in it; it has a default in the database itself, so the version before it can still add a
+coach while a school updates.
+
+:::::
+
+### `CoachLoginCode`
+
+A one-time login link (online) or typed code (on a gym box, so it can be read out with no internet) an administrator gives a coach (spec 17 Phase 4). Two kinds. A NEW-COACH code has no `user`: the login doesn't exist until the code is used, and the person then picks their own username and password. It carries the name the administrator typed (`label`, and its parts) and, online, the email it may be sent to. A RESET code is tied to an existing coach (`user`) and sets a new password on that same login, so their training groups and blocks still point at them. Treated like a password (see OneTimeSecret): it works once, for 24 hours. A newer reset code cancels the coach's older one. Checked and used in services/coach_login_codes.py; this table only records what happened.
+
+:::::{dropdown} Schema and decisions
+
+<!-- schema:CoachLoginCode:start -->
+| Column | Type | Notes |
+|---|---|---|
+| `token_hash` | text | max 128 |
+| `lookup` | text | **unique**, max 16 |
+| `created_at` | date + time | — |
+| `expires_at` | date + time | — |
+| `used_at` | date + time | optional |
+| `cancelled_at` | date + time | optional |
+| `user` | link → | → `settings.AUTH_USER_MODEL`, on delete: `CASCADE`, optional, reverse: `login_codes` |
+| `label` | text | max 301 |
+| `first_name` | text | max 150 |
+| `last_name` | text | max 150 |
+| `email` | text | max 254 |
+| `sent_to` | text | max 254 |
+| `created_by` | link → | → `settings.AUTH_USER_MODEL`, on delete: `SET_NULL`, optional, reverse: `+` |
+| `never_shown` | true/false | default `False` |
+<!-- schema:CoachLoginCode:end -->
+
+**Why it exists.** A coach used to get a password an administrator chose, which two people
+knew and which never expired. A link or code works once, for 24 hours, and the coach chooses their own.
+
+**Decisions.**
+- **One table for both forms.** Online the row is a link (12-character `lookup`), on a local
+  install a typed code (4 characters). It is still called `CoachLoginCode`: the rows, rules and
+  routes that manage them are the same, and only the installation's own form is accepted.
+- **Built on `OneTimeSecret`**, like login links and sensor codes: only a hash of the secret is
+  stored, and its first part (`lookup`) finds the row; the spec's "check the code
+  against every unused row" is done by that shared lookup instead.
+- **One table for new coaches and resets**, told apart by `user`: a reset can't exist without a login, and
+  a new coach has no login until the code is used, so they can't be put on a group before then.
+- **A reset keeps the row it changes**: the code sets a password on the same `auth_user` row,
+  so `TrainingGroupCoach` and `TrainingBlock.coach` still point at it.
+- **At most 20 unused invitations**, and a coach's newer reset code cancels the older, so the
+  set of live codes stays small. Giving an invitation's code again re-keys the same row; using
+  a code re-checks the row's hash under its lock, so a code proven just before a re-key loses.
+- **`email` on an invitation** moves to the login when the code is used.
+
+:::::
+
+### `AthleteLoginLink`
+
+A one-time link a coach sends an athlete: to make their login, to sign them in, or to choose a new password. Treated like a password: only a one-way hash of its secret part is stored. It works once; a newer one replaces it. What each kind does is in services/login_links.py; this table only records it.
+
+:::::{dropdown} Schema and decisions
+
+<!-- schema:AthleteLoginLink:start -->
+| Column | Type | Notes |
+|---|---|---|
+| `token_hash` | text | max 128 |
+| `lookup` | text | **unique**, max 16 |
+| `created_at` | date + time | — |
+| `expires_at` | date + time | — |
+| `used_at` | date + time | optional |
+| `cancelled_at` | date + time | optional |
+| `athlete` | link → | → `Athlete`, on delete: `CASCADE`, reverse: `login_links` |
+| `kind` | text | max 8, choices: `KINDS`, default `LOGIN` |
+| `login` | link → | → `settings.AUTH_USER_MODEL`, on delete: `CASCADE`, optional, reverse: `+` |
+| `sent_to` | email | default `''` |
+| `created_by` | link → | → `settings.AUTH_USER_MODEL`, on delete: `SET_NULL`, optional, reverse: `+` |
+<!-- schema:AthleteLoginLink:end -->
+
+**Why it exists.** Athletes never create their own logins. A coach sends a personal
+link, and using it makes the athlete's login. The same kind of link signs them back in later, and
+a **reset link** lets them choose a new password. This table records each one.
+
+**Decisions.**
+- The link is `<lookup>.<secret>`. `lookup` finds the row directly; the secret is
+  stored only as a hash, so a copy of the database can't be used to claim a login.
+- Every failure (wrong, expired, used, cancelled, unknown) gives the same answer, so
+  nobody can learn which.
+- **Two kinds.** A login link lasts 3 days and leaves an existing password alone. A reset link lasts
+  24 hours, sets a new password on the same login, and signs their other devices out.
+- A link is only for the login the athlete had when it was made. A newer link, a new password, or
+  deactivating them stops it.
+- A deactivated athlete's link stops working, so a link can't switch a deactivated
+  athlete's login back on.
+- Rejected: storing the link itself.
+- **Built on the shared one-time rows** (2026-10-19, spec 14). The first six columns
+  come from `OneTimeSecret`, an abstract model with no table of its own; making,
+  finding and using up the link follow `services/one_time_secrets.py`, which the
+  first-run setup code and sensor claim codes use too. Nothing in this table changed.
+
+:::::
+
+### `PasswordSetAt`
+
+When a login's password was last set (spec 18, Phase 0). A new password signs out every device signed in with the old one, for every kind of login: a sign-in made before this moment is refused, both when it is used and when it asks to be renewed (authentication.py). Written only by services/passwords.py, the one place a password is set. A login with no row here has never had its password changed since this was added, so nothing is refused.
+
+:::::{dropdown} Schema and decisions
+
+<!-- schema:PasswordSetAt:start -->
+| Column | Type | Notes |
+|---|---|---|
+| `user` | one-to-one → | → `auth.User`, on delete: `CASCADE`, reverse: `password_set_at` |
+| `at` | date + time | — |
+<!-- schema:PasswordSetAt:end -->
+
+**Why it exists.** A new password has to sign out every device signed in with the old one. A token
+says when its sign-in was made, so one saved time per login is enough to refuse the older ones.
+
+**Decisions.** A row only appears the first time a password is set through the app. No row means
+nothing is refused, so nobody was signed out by the update that added this.
+
+:::::
+
+### `SignedOut`
+
+A sign-in somebody ended by pressing Sign out (spec 18.2). Signing in starts a family of tokens: the first two, and every one a renewal makes from them, all carrying the same `family` mark. Signing out writes the mark here, and none of the family is accepted again (authentication.py), so a copy of the sign-in taken from the device earlier stops too. Kept until the last token the family could have has run out.
+
+:::::{dropdown} Schema and decisions
+
+<!-- schema:SignedOut:start -->
+| Column | Type | Notes |
+|---|---|---|
+| `family` | text | **unique**, max 32 |
+| `until` | date + time | — |
+<!-- schema:SignedOut:end -->
+
+**Why it exists.** Signing out used to end only on the device, so a copy of the sign-in taken from
+it earlier kept working. Now the server refuses that whole sign-in.
+
+**Decisions.** One row per sign-in ended, not per token, so an everyday token already handed out
+stops too, not only the renewals. The person's other devices stay signed in. A row goes once the
+last token it could stop has run out.
+
+:::::
+
+### `CommonLogin`
+
+The school's common login: one username and password shared by every rack tablet and TV online (spec 18, Phase 0). Like every login here, its role comes from what it is attached to (roles.py): a login attached to this row is "common". One per school, so one row at most (`one` is always 1, and unique). An administrator makes it and changes its password; every coach may read it back with Show (a coach signs the tablets in), so it is also kept sealed (`password_sealed`, services/sealed.py), which a normal password never is. Online only: a gym box needs no login on its racks.
+
+:::::{dropdown} Schema and decisions
+
+<!-- schema:CommonLogin:start -->
+| Column | Type | Notes |
+|---|---|---|
+| `one` | PositiveSmallIntegerField | **unique**, default `1` |
+| `user` | one-to-one → | → `auth.User`, on delete: `CASCADE`, reverse: `common_login` |
+| `password_sealed` | long text | — |
+| `created_at` | date + time | set on create |
+
+**Table rules**
+
+- `constraints = [models.CheckConstraint(condition=models.Q(one=1), name='one_common_login')]`
+<!-- schema:CommonLogin:end -->
+
+**Why it exists.** Online, a rack tablet or TV has to sign in, and nobody should leave their own
+login on it. One login for all of them can do only what a rack or the room display needs.
+
+**Decisions.** The password is sealed, not only hashed, because every coach must be able to read it
+back while setting up a tablet. One row at most.
+
+:::::
+
+### `CommonDevice`
+
+One device signed in with the common login: a rack tablet or a TV (spec 18). Made at each sign-in; its id travels inside that sign-in's tokens, so signing one device out (`signed_out_at`) stops that device at once and leaves the others alone. A device signing in again gets a new row and its older open row is closed, so an old sign-in can never come back to life. Rows are kept after sign-out, for the record; the coach's list shows only the open ones.
+
+:::::{dropdown} Schema and decisions
+
+<!-- schema:CommonDevice:start -->
+| Column | Type | Notes |
+|---|---|---|
+| `common_login` | link → | → `CommonLogin`, on delete: `CASCADE`, reverse: `devices` |
+| `device_id` | text | max 64 |
+| `label` | text | max 80 |
+| `signed_in_at` | date + time | set on create |
+| `last_seen_at` | date + time | optional |
+| `signed_out_at` | date + time | optional |
+
+**Table rules**
+
+- `indexes = [models.Index(fields=['common_login', 'signed_out_at'])]`
+<!-- schema:CommonDevice:end -->
+
+**Why it exists.** Every shared tablet uses the same username and password, so a lost one couldn't
+be told apart from the others. Each sign-in gets a row, and a coach signs one device out by it.
+
+**Decisions.** The id travels inside that sign-in's tokens, so signing a device out takes effect on
+its next request. Changing the common password signs them all out.
+
+:::::
+
+### `CoachLoginsReset`
+
+One run of `reset_coach_logins`, the server command that switches every coach login off after a breach (spec 17.1): when, who ran it, why, and its counts. Kept for the record, and so a repeat has to wait. No route reads or writes it.
+
+:::::{dropdown} Schema and decisions
+
+<!-- schema:CoachLoginsReset:start -->
+| Column | Type | Notes |
+|---|---|---|
+| `at` | date + time | — |
+| `operator` | text | max 150 |
+| `reason` | long text | — |
+| `counts` | JSON | default `dict` |
+<!-- schema:CoachLoginsReset:end -->
+
+**Why it exists.** A breach has to leave a trace of who switched the logins off, when and why. The newest row also makes a second run wait an hour, so it can't stop the link the first one just sent, and tells `eactl restore` that a safety copy is older than the last reset.
+
+:::::
+
+## Usage and subscription
+
+How much a school trains, what it pays for, and what it was told.
+
+### `UsageWeek`
+
+One school week (Monday to Sunday, in the school's time zone) as the usage page counts it (spec 13 Phase 1). Written once, the first time anything reads that week. WHY THIS IS STORED RATHER THAN DERIVED (the second deliberate exception to this codebase's derive-don't-store rule, after DailyReport): who belongs to which group is current-state only. Moving an athlete or archiving one rewrites nothing, so last month's roster can't be worked out later. This row keeps it. - `roster`: every athlete who wasn't archived and was in at least one group when the row was written (on the remote server that's Monday morning, by `record_usage`), each with their groups: [{"id", "name", "groups": [group ids]}]. An athlete added after the week began waits for their first full week. - `groups`: those groups' names as they were: [{"id", "name"}]. - `scheduled_group_ids`: the groups with a session on the calendar that week. A group scheduled later in the same week is added as the week runs, and the list is frozen with the result. - `result`: frozen once the week is over, never changed after: who logged a real set, and who logged one on their own login ({"logged": [ids], "own_login": [ids]}). Empty while the week is still running; the page works it out live until then. services/school_usage.py is the only reader and writer.
+
+:::::{dropdown} Schema and decisions
+
+<!-- schema:UsageWeek:start -->
+| Column | Type | Notes |
+|---|---|---|
+| `week_start` | date | **unique** |
+| `schema_version` | whole number ≥ 0 | default `1` |
+| `roster` | JSON | — |
+| `groups` | JSON | — |
+| `scheduled_group_ids` | JSON | — |
+| `recorded_at` | date + time | set on create |
+| `result` | JSON | optional |
+| `frozen_at` | date + time | optional |
+| `peak_athlete_accounts` | whole number ≥ 0 | optional |
+| `peak_coach_seats` | whole number ≥ 0 | optional |
+
+**Table rules**
+
+- `ordering = ['-week_start']`
+<!-- schema:UsageWeek:end -->
+
+**Why it exists.** A school's trial is judged on how many of its athletes lifted each week
+(spec 13). That needs the week's roster, and group membership is current-state only: once
+a coach moves or deactivates an athlete, last month's roster is gone. One row per week keeps it.
+
+**Decisions.** **Stored, not derived: the second deliberate exception** to the
+derive-don't-store rule, after `DailyReport`, for the same reason: history must keep saying
+what was true then. The row is written the first time anything reads that week (no
+scheduler exists on a local install); online, the daily `record_usage` job writes it by
+Monday morning. Its result (who logged, who logged on their own login) is frozen onto the
+same row once the week is over, as athlete ids rather than totals, so the % by group can
+still be worked out from the frozen roster, along with the names and groups of anyone who
+lifted but wasn't on the roster (real use always counts). Counting starts with the earliest
+row; no row is ever written for a week before it, so no history is guessed. Which groups had something scheduled is kept
+from the moment the row is written and grows if a coach schedules a group later that same
+week (rejected: freezing it at the first read, which would have told a school that
+schedules on Tuesday that its week had nothing scheduled). `services/school_usage.py` is
+the only reader and writer.
+
+:::::
+
 ### `MonthlyUsage`
 
 One month of school usage, frozen once and never rewritten (spec 13 Phase 3). A week belongs to the month containing its Monday. `month_start` is that calendar month's first day and the unique identity; the snapshot records the actual Monday-to- Sunday range, which can cross the calendar month's end. Besides the screen's weekly, group, total, sensor and rack figures, private daily totals let year summaries split exactly at August 1 and January 1 without recomputing frozen history from live sets.
@@ -1656,344 +2034,9 @@ athlete who has neither rather than inventing a conversion.
 
 :::::
 
-## System
-
-Plumbing, not training data.
-
-### `MonitoringEvent`
-
-A durable record that "something changed" — written the instant it happens; a separate publisher loop delivers it to the dashboard afterward and marks it published. Adopted from Braydon's realtime/ layer: sturdier than a fire-and-forget MQTT publish, because a dropped connection just leaves the row unpublished for the next attempt instead of losing the update outright.
-
-:::::{dropdown} Schema and decisions
-
-<!-- schema:MonitoringEvent:start -->
-| Column | Type | Notes |
-|---|---|---|
-| `event_id` | uuid | **unique**, default `uuid.uuid4` |
-| `reason` | text | max 32 |
-| `occurred_at` | date + time | set on create |
-| `published_at` | date + time | optional |
-| `publish_attempts` | whole number ≥ 0 | default `0` |
-| `last_error` | text | max 255 |
-| `is_simulated` | true/false | default `False` |
-
-**Table rules**
-
-- `indexes = [models.Index(fields=['id'], condition=models.Q(published_at=None), name='monitoring_unsent_id')]`
-<!-- schema:MonitoringEvent:end -->
-
-
-**Decisions.** A durable row written the instant something changes, with a separate
-publisher loop delivering it afterward and marking it published — rather than publishing
-to MQTT directly at the moment of the change.
-
-A fire-and-forget publish was rejected because a dropped broker connection loses the
-update outright and nothing notices. Here the row simply stays unpublished until the next
-attempt, and `publish_attempts` and `last_error` say what went wrong.
-
-Adopted from Braydon's `realtime/` layer. The broadcast carries a **revision number, not
-the state itself** — clients refetch when they hear the number moved, which keeps
-privacy-sensitive detail off the broker entirely. See {doc}`../../journal/core/real-time`.
-
-⚠️ Its absence is a real failure mode, not a theoretical one: the wall display once sat
-on stale numbers for an entire session because `session_start` never wrote one of
-these.
-
-:::::
-
-
-## Unsorted
-
-New tables that have not been filed into a group yet. Add them to `CLUSTERS` in `docs/refresh-schema.py`.
-
-### `InstallationSetup`
-
-Persistent, locked first-run marker; never inferred from a deleted account. Enrollment also needs a secret that only someone with access to the base station itself can obtain, otherwise whoever loads the website first claims the installation. `setup_code_hash` holds a one-way hash of a short, locally-issued code — never the code itself — so a database leak does not hand out the claim token. The code expires and is cleared on first success.
-
-:::::{dropdown} Schema
-
-<!-- schema:InstallationSetup:start -->
-| Column | Type | Notes |
-|---|---|---|
-| `completed_at` | date + time | optional |
-| `setup_code_hash` | text | max 255, default `''` |
-| `setup_code_created_at` | date + time | optional |
-| `setup_code_expires_at` | date + time | optional |
-<!-- schema:InstallationSetup:end -->
-
-**Why it exists.** Room Layout's Rack Wi-Fi card shows the password behind Show, and the
-copy the base station passes in when it starts (`AP_PASSWORD`) is out of date after a change
-until the next restart. This keeps the password the app last sent to be applied.
-
-**Decisions.** Sealed, not hashed, because coaches must be able to read it back (the same
-reason as the common login). One row at most. Rejected: reading the host's config file from
-the container, which would mean giving the app access to the base station's network settings.
-
-:::::
-
-### `CoachProfile`
-
-Per-coach account state that is not part of Django's User table. Only `must_change_password` today: an administrator creates a coach with a temporary password, and that flag makes the first sign-in change it before the rest of the app is reachable.
-
-:::::{dropdown} Schema
-
-<!-- schema:CoachProfile:start -->
-| Column | Type | Notes |
-|---|---|---|
-| `user` | one-to-one → | → `auth.User`, on delete: `CASCADE`, reverse: `coach_profile` |
-| `must_change_password` | true/false | default `False` |
-<!-- schema:CoachProfile:end -->
-
-<!-- TO FILL IN: move these two lines out of this comment, then retitle
-     the dropdown above from 'Schema' to 'Schema and decisions'.
-
-**Why it exists.** (what this table is for, in one or two sentences)
-
-**Decisions.** (what was chosen here, and what was rejected)
--->
-
-:::::
-
-### `AthleteLoginLink`
-
-A one-time link a coach sends an athlete, to make (or remake) their login. Treated like a password: the link itself is never stored, only a one-way hash of its secret part, the same way Django stores passwords. It works once and expires after 3 days. A newer link leaves it working; once any of the athlete's links makes a login, the rest are cancelled. All of that is checked in services/login_links.py; this table only records what happened.
-
-:::::{dropdown} Schema and decisions
-
-<!-- schema:AthleteLoginLink:start -->
-| Column | Type | Notes |
-|---|---|---|
-| `token_hash` | text | max 128 |
-| `lookup` | text | **unique**, max 16 |
-| `created_at` | date + time | — |
-| `expires_at` | date + time | — |
-| `used_at` | date + time | optional |
-| `cancelled_at` | date + time | optional |
-| `athlete` | link → | → `Athlete`, on delete: `CASCADE`, reverse: `login_links` |
-| `created_by` | link → | → `settings.AUTH_USER_MODEL`, on delete: `SET_NULL`, optional, reverse: `+` |
-<!-- schema:AthleteLoginLink:end -->
-
-**Why it exists.** Athletes never create their own logins. A coach sends a personal
-link, and using it makes the athlete's login. This table records each link (spec 03).
-
-**Decisions.**
-- The link is `<lookup>.<secret>`. `lookup` finds the row directly; the secret is
-  stored only as a hash, so a copy of the database can't be used to claim a login.
-- Every failure (wrong, expired, used, cancelled, unknown) gives the same answer, so
-  nobody can learn which.
-- Using a link switches the old login off and renames it (`<name>~replaced-<id>`), so
-  the athlete can keep their username. The old login row is kept, not deleted.
-- An archived athlete's link stops working, so a link can't switch an archived
-  athlete's login back on.
-- Rejected: storing the link itself; a separate "forgot password" path (a new link
-  does both).
-- **Built on the shared one-time rows** (2026-10-19, spec 14). The first six columns
-  come from `OneTimeSecret`, an abstract model with no table of its own; making,
-  finding and using up the link follow `services/one_time_secrets.py`, which the
-  first-run setup code and sensor claim codes use too. Nothing in this table changed.
-
-:::::
-
-### `SensorClaimCode`
-
-A one-time code an athlete gives their sensor, so the sensor can claim itself. The athlete gets it on their athlete page ("Add my sensor"); the sensor sends it to the school with its ID, and gets its own sensor token back (spec 14). Treated like a password (see OneTimeSecret). It works once, for 15 minutes, and a newer code cancels the older. Checked in services/sensor_claims.py; this table only records what happened.
-
-:::::{dropdown} Schema and decisions
-
-<!-- schema:SensorClaimCode:start -->
-| Column | Type | Notes |
-|---|---|---|
-| `token_hash` | text | max 128 |
-| `lookup` | text | **unique**, max 16 |
-| `created_at` | date + time | — |
-| `expires_at` | date + time | — |
-| `used_at` | date + time | optional |
-| `cancelled_at` | date + time | optional |
-| `athlete` | link → | → `Athlete`, on delete: `CASCADE`, optional, reverse: `sensor_claim_codes` |
-| `name` | text | max 40 |
-| `sensor` | link → | → `Node`, on delete: `SET_NULL`, optional, reverse: `+` |
-| `replaces` | link → | → `Node`, on delete: `SET_NULL`, optional, reverse: `+` |
-<!-- schema:SensorClaimCode:end -->
-
-**Why it exists.** Online, an athlete adds their own sensor without anyone's help. The
-code is how the school knows the sensor that sends it belongs to that athlete (spec 14).
-
-**Decisions.**
-- A code, not the athlete's account password: the account password never passes
-  through the sensor, and a code can only add a sensor, once.
-- Built on the shared one-time rows (`OneTimeSecret`): only a hash is stored, every
-  failure gives the same answer, and wrong codes are slowed down.
-- 15 minutes: long enough to set a sensor up over USB, short enough that a code left
-  on a screen is worthless.
-- A sensor that already belongs to someone else is refused, and the code stays usable;
-  a coach removes the sensor from its owner first.
-- The sensor's token is not stored here or anywhere in the database. The broker keeps
-  only a salted hash of it (its dynamic security file), and the claim reply is the only
-  time the token itself exists outside the sensor.
-- Rejected: the athlete's account password or its hash on the sensor; the coach
-  typing sensor IDs on the roster (claiming does it).
-
-:::::
-
-### `PasswordSetAt`
-
-When a login's password was last set (spec 18, Phase 0). A new password signs out every device signed in with the old one, for every kind of login: a sign-in made before this moment is refused, both when it is used and when it asks to be renewed (authentication.py). Written only by services/passwords.py, the one place a password is set. A login with no row here has never had its password changed since this was added, so nothing is refused.
-
-:::::{dropdown} Schema
-
-<!-- schema:PasswordSetAt:start -->
-| Column | Type | Notes |
-|---|---|---|
-| `user` | one-to-one → | → `auth.User`, on delete: `CASCADE`, reverse: `password_set_at` |
-| `at` | date + time | — |
-<!-- schema:PasswordSetAt:end -->
-
-<!-- TO FILL IN: move these two lines out of this comment, then retitle
-     the dropdown above from 'Schema' to 'Schema and decisions'.
-
-**Why it exists.** (what this table is for, in one or two sentences)
-
-**Decisions.** (what was chosen here, and what was rejected)
--->
-
-:::::
-
-### `CommonLogin`
-
-The school's common login: one username and password shared by every rack tablet and TV online (spec 18, Phase 0). Like every login here, its role comes from what it is attached to (roles.py): a login attached to this row is "common". One per school, so one row at most (`one` is always 1, and unique). An administrator makes it and changes its password; every coach may read it back with Show (a coach signs the tablets in), so it is also kept sealed (`password_sealed`, services/sealed.py), which a normal password never is. Online only: a gym box needs no login on its racks.
-
-:::::{dropdown} Schema
-
-<!-- schema:CommonLogin:start -->
-| Column | Type | Notes |
-|---|---|---|
-| `one` | PositiveSmallIntegerField | **unique**, default `1` |
-| `user` | one-to-one → | → `auth.User`, on delete: `CASCADE`, reverse: `common_login` |
-| `password_sealed` | long text | — |
-| `created_at` | date + time | set on create |
-
-**Table rules**
-
-- `constraints = [models.CheckConstraint(condition=models.Q(one=1), name='one_common_login')]`
-<!-- schema:CommonLogin:end -->
-
-<!-- TO FILL IN: move these two lines out of this comment, then retitle
-     the dropdown above from 'Schema' to 'Schema and decisions'.
-
-**Why it exists.** (what this table is for, in one or two sentences)
-
-**Decisions.** (what was chosen here, and what was rejected)
--->
-
-:::::
-
-### `CommonDevice`
-
-One device signed in with the common login: a rack tablet or a TV (spec 18). Made at each sign-in; its id travels inside that sign-in's tokens, so signing one device out (`signed_out_at`) stops that device at once and leaves the others alone. A device signing in again gets a new row and its older open row is closed, so an old sign-in can never come back to life. Rows are kept after sign-out, for the record; the coach's list shows only the open ones.
-
-:::::{dropdown} Schema
-
-<!-- schema:CommonDevice:start -->
-| Column | Type | Notes |
-|---|---|---|
-| `common_login` | link → | → `CommonLogin`, on delete: `CASCADE`, reverse: `devices` |
-| `device_id` | text | max 64 |
-| `label` | text | max 80 |
-| `signed_in_at` | date + time | set on create |
-| `last_seen_at` | date + time | optional |
-| `signed_out_at` | date + time | optional |
-
-**Table rules**
-
-- `indexes = [models.Index(fields=['common_login', 'signed_out_at'])]`
-<!-- schema:CommonDevice:end -->
-
-<!-- TO FILL IN: move these two lines out of this comment, then retitle
-     the dropdown above from 'Schema' to 'Schema and decisions'.
-
-**Why it exists.** (what this table is for, in one or two sentences)
-
-**Decisions.** (what was chosen here, and what was rejected)
--->
-
-:::::
-
-### `RackWifi`
-
-The rack Wi-Fi password the app last sent to be applied (spec 10 Phase 5). The base station hands the app its Wi-Fi password when it starts (AP_PASSWORD), but a change is applied by the host into its own config file, so the app's copy stays the old one until the next restart. So the app also keeps the password it last sent, sealed like the common login's (services/sealed.py), and Show and the "still the default" check read this first. Local only; one row at most.
-
-:::::{dropdown} Schema and decisions
-
-<!-- schema:RackWifi:start -->
-| Column | Type | Notes |
-|---|---|---|
-| `one` | PositiveSmallIntegerField | **unique**, default `1` |
-| `password_sealed` | long text | — |
-| `changed_at` | date + time | set on save |
-
-**Table rules**
-
-- `constraints = [models.CheckConstraint(condition=models.Q(one=1), name='one_rack_wifi')]`
-<!-- schema:RackWifi:end -->
-
-<!-- TO FILL IN: move these two lines out of this comment, then retitle
-     the dropdown above from 'Schema' to 'Schema and decisions'.
-
-**Why it exists.** (what this table is for, in one or two sentences)
-
-**Decisions.** (what was chosen here, and what was rejected)
--->
-
-:::::
-
-### `UsageWeek`
-
-One school week (Monday to Sunday, in the school's time zone) as the usage page counts it (spec 13 Phase 1). Written once, the first time anything reads that week. WHY THIS IS STORED RATHER THAN DERIVED (the second deliberate exception to this codebase's derive-don't-store rule, after DailyReport): who belongs to which group is current-state only. Moving an athlete or archiving one rewrites nothing, so last month's roster can't be worked out later. This row keeps it. - `roster`: every athlete who wasn't archived and was in at least one group when the row was written (on the remote server that's Monday morning, by `record_usage`), each with their groups: [{"id", "name", "groups": [group ids]}]. An athlete added after the week began waits for their first full week. - `groups`: those groups' names as they were: [{"id", "name"}]. - `scheduled_group_ids`: the groups with a session on the calendar that week. A group scheduled later in the same week is added as the week runs, and the list is frozen with the result. - `result`: frozen once the week is over, never changed after: who logged a real set, and who logged one on their own login ({"logged": [ids], "own_login": [ids]}). Empty while the week is still running; the page works it out live until then. services/school_usage.py is the only reader and writer.
-
-:::::{dropdown} Schema and decisions
-
-<!-- schema:UsageWeek:start -->
-| Column | Type | Notes |
-|---|---|---|
-| `week_start` | date | **unique** |
-| `schema_version` | whole number ≥ 0 | default `1` |
-| `roster` | JSON | — |
-| `groups` | JSON | — |
-| `scheduled_group_ids` | JSON | — |
-| `recorded_at` | date + time | set on create |
-| `result` | JSON | optional |
-| `frozen_at` | date + time | optional |
-| `peak_athlete_accounts` | whole number ≥ 0 | optional |
-| `peak_coach_seats` | whole number ≥ 0 | optional |
-
-**Table rules**
-
-- `ordering = ['-week_start']`
-<!-- schema:UsageWeek:end -->
-
-**Why it exists.** A school's trial is judged on how many of its athletes lifted each week
-(spec 13). That needs the week's roster, and group membership is current-state only: once
-a coach moves or archives an athlete, last month's roster is gone. One row per week keeps it.
-
-**Decisions.** **Stored, not derived: the second deliberate exception** to the
-derive-don't-store rule, after `DailyReport`, for the same reason: history must keep saying
-what was true then. The row is written the first time anything reads that week (no
-scheduler exists on a local install); online, the daily `record_usage` job writes it by
-Monday morning. Its result (who logged, who logged on their own login) is frozen onto the
-same row once the week is over, as athlete ids rather than totals, so the % by group can
-still be worked out from the frozen roster, along with the names and groups of anyone who
-lifted but wasn't on the roster (real use always counts). Counting starts with the earliest
-row; no row is ever written for a week before it, so no history is guessed. Which groups had something scheduled is kept
-from the moment the row is written and grows if a coach schedules a group later that same
-week (rejected: freezing it at the first read, which would have told a school that
-schedules on Tuesday that its week had nothing scheduled). `services/school_usage.py` is
-the only reader and writer.
-
-:::::
-
 ### `SchoolSubscription`
 
-What the school pays for, as Devin last recorded it (spec 13 Phase 2). ADD-ONLY: every change writes a new row and the old ones stay, which is the school's "subscription updates" history (the same pattern as saved maxes). The subscription in force is the newest row whose add-on hasn't ended. No row at all means no limits. Only Devin writes it, with `set_subscription`; services/subscription.py is the only reader and writer. - `tier`: Trial is its own unlimited tier; Starter, Program and Elite are paid. - `athlete_account_limit`: athletes with their own login. Rack-only athletes and shared rack logins never count. Empty on Trial. - `coach_seat_limit`: active coach logins, admins included. Empty on Trial. - `trial_starts` / `trial_ends`: the trial itself. Full access continues for 14 more bonus days; after that an unpaid school becomes history-and-export only. - `purchased_on`: when a paid subscription began. Empty only on an unpaid Trial row; this, not an invoice, is what proves a school bought. - `renews_on`: the paid renewal date, empty on Trial. - `add_on_ends_on`: the last day of an add-on. The day after, this row stops being in force and the school goes back to the row before it. - `grace_until`: Devin's later date for pausing a school that is over its limit. - `note`: Devin's own note about this change; the school never sees it.
+What the school pays for, as Devin last recorded it (spec 13 Phase 2). ADD-ONLY: every change writes a new row and the old ones stay, which is the school's "subscription updates" history (the same pattern as saved maxes). The subscription in force is the newest row whose add-on hasn't ended. No row at all means no limits. Only Devin writes it, with `set_subscription`; services/subscription.py is the only reader and writer. - `tier`: Trial is its own unlimited tier; Starter, Program and Elite are paid. - `athlete_account_limit`: athletes with their own login. Rack-only athletes and shared rack logins never count. Empty on Trial, and on Elite until the limits agreed with that school are recorded. - `coach_seat_limit`: active coach logins, admins included. Empty when the other is. - `trial_starts` / `trial_ends`: the trial itself. Full access continues for 14 more bonus days; after that an unpaid school becomes history-and-export only. - `purchased_on`: when a paid subscription began. Empty only on an unpaid Trial row; this, not an invoice, is what proves a school bought. - `renews_on`: the paid renewal date, empty on Trial. - `add_on_ends_on`: the last day of an add-on. The day after, this row stops being in force and the school goes back to the row before it. - `grace_until`: Devin's later date for pausing a school that is over its limit. - `note`: Devin's own note about this change; the school never sees it.
 
 :::::{dropdown} Schema and decisions
 
@@ -2018,7 +2061,7 @@ What the school pays for, as Devin last recorded it (spec 13 Phase 2). ADD-ONLY:
 - `ordering = ['-recorded_at', '-id']`
 <!-- schema:SchoolSubscription:end -->
 
-**Why it exists.** What a school pays for decides how many athlete accounts and coach seats it
+**Why it exists.** What a school pays for decides how many athlete accounts and Coach Accounts it
 can have, and its Subscription tab shows the history of that. (A school with no row has no limits.)
 
 **Decisions.** Add-only: a change is a new row, so the history keeps itself. An add-on that ends
@@ -2084,7 +2127,7 @@ An invoice Devin sent the school, shown on the Subscription tab (spec 13 Phase 2
 
 ### `SubscriptionRequest`
 
-An admin coach asking Devin for something from the request dialog: a tier, an add-on, a renewal (spec 13 Phase 2). Kept with the school's use at that moment.
+An admin coach asking Devin for something from the Subscription tab: a tier and its packs, a renewal (spec 13 Phase 2, 16d). Kept with the school's use at that moment.
 
 :::::{dropdown} Schema and decisions
 
@@ -2132,6 +2175,169 @@ A notice one coach has closed (spec 13 Phase 2): a heads-up for a threshold, the
 
 :::::
 
+## System
+
+Plumbing, not training data.
+
+### `MonitoringEvent`
+
+A durable record that "something changed" — written the instant it happens; a separate publisher loop delivers it to the dashboard afterward and marks it published. Adopted from Braydon's realtime/ layer: sturdier than a fire-and-forget MQTT publish, because a dropped connection just leaves the row unpublished for the next attempt instead of losing the update outright.
+
+:::::{dropdown} Schema and decisions
+
+<!-- schema:MonitoringEvent:start -->
+| Column | Type | Notes |
+|---|---|---|
+| `event_id` | uuid | **unique**, default `uuid.uuid4` |
+| `reason` | text | max 32 |
+| `occurred_at` | date + time | set on create |
+| `published_at` | date + time | optional |
+| `publish_attempts` | whole number ≥ 0 | default `0` |
+| `last_error` | text | max 255 |
+| `is_simulated` | true/false | default `False` |
+
+**Table rules**
+
+- `indexes = [models.Index(fields=['id'], condition=models.Q(published_at=None), name='monitoring_unsent_id')]`
+<!-- schema:MonitoringEvent:end -->
+
+
+**Decisions.** A durable row written the instant something changes, with a separate
+publisher loop delivering it afterward and marking it published — rather than publishing
+to MQTT directly at the moment of the change.
+
+A fire-and-forget publish was rejected because a dropped broker connection loses the
+update outright and nothing notices. Here the row simply stays unpublished until the next
+attempt, and `publish_attempts` and `last_error` say what went wrong.
+
+Adopted from Braydon's `realtime/` layer. The broadcast carries a **revision number, not
+the state itself** — clients refetch when they hear the number moved, which keeps
+privacy-sensitive detail off the broker entirely. See {doc}`../../journal/core/real-time`.
+
+⚠️ Its absence is a real failure mode, not a theoretical one: the wall display once sat
+on stale numbers for an entire session because `session_start` never wrote one of
+these.
+
+:::::
+
+### `SchoolExport`
+
+One "Export my data" an administrator asked for (spec 19, 20.1). The press writes this row and nothing else. A process of its own makes the zip (services/export_jobs.py) once no Training Session is Live, and it is kept on the server's own disk for a day, for that school's administrators to download. The rows are the page's timeline: what was exported, by whom, when and how big. At most one is waiting or being made at a time.
+
+:::::{dropdown} Schema and decisions
+
+<!-- schema:SchoolExport:start -->
+| Column | Type | Notes |
+|---|---|---|
+| `status` | text | max 16, choices: `STATUSES`, default `WAITING` |
+| `kind` | text | max 16, choices: `KINDS`, default `COMPLETE` |
+| `included` | JSON | default `list` |
+| `by_operator` | true/false | default `False` |
+| `requested_by` | link → | → `settings.AUTH_USER_MODEL`, on delete: `SET_NULL`, optional, reverse: `+` |
+| `requested_at` | date + time | set on create |
+| `started_at` | date + time | optional |
+| `alive_at` | date + time | optional |
+| `finished_at` | date + time | optional |
+| `downloaded_at` | date + time | optional |
+| `file_name` | text | max 200 |
+| `size_bytes` | PositiveBigIntegerField | optional |
+| `rows_done` | PositiveBigIntegerField | default `0` |
+| `rows_expected` | PositiveBigIntegerField | optional |
+| `rows` | PositiveBigIntegerField | optional |
+| `problem` | text | max 200 |
+
+**Table rules**
+
+- `ordering = ['-requested_at', '-id']`
+- `constraints = [models.UniqueConstraint(models.Value(1), condition=models.Q(status__in=['waiting', 'making']), name='one_school_export_under_way')]`
+<!-- schema:SchoolExport:end -->
+
+**Why it exists.** A big school's export reads every rep it ever recorded, which takes longer
+than a page request may stay open, so the administrator's press only writes this row. It is how the
+page follows the export, how any administrator can cancel it, and the school's own timeline of who
+exported its data and when.
+
+**Decisions.** The file is made by a process of its own (`manage.py make_export <id>`, at the lowest
+priority), started by the web server when there is something to make: no memory is held the rest of
+the time, and a gym box and an online school work alike. It waits while a Training Session is Live.
+The file lives on the server's own disk for 24 hours, never in the database (it would double the
+nightly copies) and never on a shared volume; a newer export replaces it. Rows done are saved every
+two seconds; five quiet minutes (`alive_at`) means a restart killed it, and it is marked failed. The
+newest 200 rows are kept, and none younger than two years is dropped. Exports are never part of an
+export.
+
+
+:::::
+
+### `SensorClaimCode`
+
+A one-time code given to a sensor, so the sensor can claim itself. An athlete gets one on their athlete page ("Add my sensor"), and the sensor becomes theirs. A coach can also make one for the school: the sensor then belongs to nobody, and any rack tablet can link it. Either way the sensor sends the code with its ID and gets its own sensor token back. Treated like a password. It works once, for 15 minutes; a newer code cancels the older one. Checked in services/sensor_claims.py; this table only records what happened.
+
+:::::{dropdown} Schema and decisions
+
+<!-- schema:SensorClaimCode:start -->
+| Column | Type | Notes |
+|---|---|---|
+| `token_hash` | text | max 128 |
+| `lookup` | text | **unique**, max 16 |
+| `created_at` | date + time | — |
+| `expires_at` | date + time | — |
+| `used_at` | date + time | optional |
+| `cancelled_at` | date + time | optional |
+| `athlete` | link → | → `Athlete`, on delete: `CASCADE`, optional, reverse: `sensor_claim_codes` |
+| `name` | text | max 40 |
+| `sensor` | link → | → `Node`, on delete: `SET_NULL`, optional, reverse: `+` |
+| `replaces` | link → | → `Node`, on delete: `SET_NULL`, optional, reverse: `+` |
+<!-- schema:SensorClaimCode:end -->
+
+**Why it exists.** Online, an athlete adds their own sensor without anyone's help. The
+code is how the school knows the sensor that sends it belongs to that athlete (spec 14).
+
+**Decisions.**
+- A code, not the athlete's account password: the account password never passes
+  through the sensor, and a code can only add a sensor, once.
+- Built on the shared one-time rows (`OneTimeSecret`): only a hash is stored, every
+  failure gives the same answer, and wrong codes are slowed down.
+- 15 minutes: long enough to set a sensor up over USB, short enough that a code left
+  on a screen is worthless.
+- A sensor that already belongs to someone else is refused, and the code stays usable;
+  a coach removes the sensor from its owner first.
+- The sensor's token is not stored here or anywhere in the database. The broker keeps
+  only a salted hash of it (its dynamic security file), and the claim reply is the only
+  time the token itself exists outside the sensor.
+- Rejected: the athlete's account password or its hash on the sensor; the coach
+  typing sensor IDs on the roster (claiming does it).
+
+:::::
+
+### `RackWifi`
+
+The rack Wi-Fi password the app last sent to be applied (spec 10 Phase 5). The base station hands the app its Wi-Fi password when it starts (AP_PASSWORD), but a change is applied by the host into its own config file, so the app's copy stays the old one until the next restart. So the app also keeps the password it last sent, sealed like the common login's (services/sealed.py), and Show and the "still the default" check read this first. Local only; one row at most.
+
+:::::{dropdown} Schema and decisions
+
+<!-- schema:RackWifi:start -->
+| Column | Type | Notes |
+|---|---|---|
+| `one` | PositiveSmallIntegerField | **unique**, default `1` |
+| `password_sealed` | long text | — |
+| `changed_at` | date + time | set on save |
+
+**Table rules**
+
+- `constraints = [models.CheckConstraint(condition=models.Q(one=1), name='one_rack_wifi')]`
+<!-- schema:RackWifi:end -->
+
+**Why it exists.** Room Layout's Rack Wi-Fi card shows the password behind Show, and the
+copy the base station passes in when it starts (`AP_PASSWORD`) is out of date after a change
+until the next restart. This keeps the password the app last sent to be applied.
+
+**Decisions.** Sealed, not hashed, because coaches must be able to read it back (the same
+reason as the common login). One row at most. Rejected: reading the host's config file from
+the container, which would mean giving the app access to the base station's network settings.
+
+:::::
+
 ### `EmailCount`
 
 How many emails were sent on one of the school's days (spec 13b): one row for the whole school (blank `address_hash`) and one per address. Kept here so every process shares the count and a restart doesn't reset it. An address is stored only as a one-way code, and its row is deleted by the first send of a later day. Used only by services/emails.py.
@@ -2156,51 +2362,6 @@ has to be shared by every web worker and survive a restart, so it can't live in 
 **Decisions.** One row per day is locked and counted up before sending, so two sends at once can't
 go over. A log of every email was rejected: it would keep who was emailed and when, which the
 limits don't need. The day is the school's own day, from its subscription's time zone.
-
-:::::
-
-### `AthleteNote`
-
-One note a coach left about an athlete: what they wrote, who, when, and from where. Coaches
-only: no athlete or rack screen reads it (its routes are in `athlete_notes.py`). The text is
-plain text, kept and shown as text, never HTML.
-
-:::::{dropdown} Schema and decisions
-
-<!-- schema:AthleteNote:start -->
-| Column | Type | Notes |
-|---|---|---|
-| `athlete` | link → | → `Athlete`, on delete: `CASCADE`, reverse: `coach_notes` |
-| `text` | long text | — |
-| `author` | link → | → `settings.AUTH_USER_MODEL`, on delete: `SET_NULL`, optional, reverse: `+` |
-| `source` | text | max 16, choices: `SOURCES`, default `WRITTEN` |
-| `session` | link → | → `TrainingSession`, on delete: `SET_NULL`, optional, reverse: `+` |
-| `created_at` | date + time | default `timezone.now` |
-| `edited_at` | date + time | optional |
-
-**Table rules**
-
-- `indexes = [models.Index(fields=['athlete', '-created_at', '-id'], name='athlete_note_newest')]`
-<!-- schema:AthleteNote:end -->
-
-**Why it exists.** Each note is its own row so adding one never rewrites another, and
-each says who wrote it, when, and whether it came from the Notes tab, a Quick Note in a
-Training Session (with that Session), the roster import, or the old single text.
-
-**Decisions.** (spec 16 Phase 9, Devin's walk 2026-12-11.)
-
-- **The old `Athlete.notes` column is gone.** Migration 0062 copied each athlete's text
-  into rows: every paragraph under a Quick Note stamp (`[Dec 10, 4:41 PM] …`) became its
-  own `quick` row at that time in the school's time zone, and the rest one `earlier` row.
-  When the stamps couldn't be read for sure, the whole text became one `earlier` row.
-  Going back rebuilds the text, oldest first. Keeping the column would have left a stale
-  second copy, sent with the roster list that a rack screen reads with no login on a gym box.
-- **No author is guessed** for a copied note: `author` is empty and the screen says
-  "Earlier note". A removed coach's notes stay, with no name.
-- **Any coach may change or remove any note,** as anyone could edit the one text before.
-  An archived athlete's notes are read-only.
-- **The length limit (4,000 characters) is in the routes and the import,** not the column,
-  so a longer note copied from the old text is kept whole.
 
 :::::
 <!-- SCHEMA SECTION END -->

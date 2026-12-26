@@ -14,36 +14,33 @@ tables — half the route names only make sense once you can see what owns what.
 :parser: myst
 ```
 
-Full detail in {doc}`database-tables`; the reasoning in {doc}`database-tables`.
+Every table, and the reasoning behind it, is in {doc}`database-tables`.
 
 ## The permission rule
 
 **Anything a rack tablet must do is open. Anything that changes the plan or the room
 needs a coach login.** That's the local install. Online, almost nothing is open; each table's Access column says who may call a route on each.
 
-Of the **120 routes** (counted Dec 9, 2026 from the tables below, which `docs/refresh-routes.py` builds from each view's permissions):
+Of the **144 routes** (counted Dec 26, 2026, at v0.20.1, from the tables below, which `docs/refresh-routes.py` builds from each view's permissions):
 
-- **35 are open on a local install.** 28 of them are what a rack tablet or the room display needs; online they take a login (a coach, the rack's own athlete, or the common login). The other 7 are open everywhere: sign-in, renewal, first-run setup, the two login-link routes, health and system info.
-- **65 need a coach's login** on both installs, 6 of them an administrator's.
+- **36 are open on a local install.** 28 of them are what a rack tablet or the room display needs; online they take a login (a coach, the rack's own athlete, or the common login), and one, the wristband tap, is refused. 6 are open everywhere: sign-in, renewal, sign-out, first-run setup, health and system info. The other 2 take a coach's typed login code, and exist only on a local install.
+- **79 need a coach's login,** 12 of them an administrator's. 3 of the 79 are the base station's own Wi-Fi routes, local only.
 - **2 take any signed-in login:** "who am I" and changing your own password.
-- **18 exist only online:** 9 for athletes, 8 for coaches (2 of them administrators), and 1 open, a sensor claiming itself with its code.
+- **27 exist only online:** 9 for athletes, 12 for coaches (2 of them administrators), and 6 open: the four that open a login link (an athlete's, a coach's), a session link's tablet page, and a sensor claiming itself with its code.
 
-Until October 7, 2026, the Room Layout routes needed an administrator. They now take any coach, because a coach has to be able to help set a room up. The administrator flag guards managing coach logins, the common login's password, the Wi-Fi password and the school's subscription and usage requests, nothing else.
+Until October 7, 2026, the Room Layout routes needed an administrator. They now take any coach, because a coach has to be able to help set a room up. The administrator flag guards managing coach logins, the common login's password, the Wi-Fi password, the school's subscription and usage requests, and exporting the school's data, nothing else.
 
 **What forced it.** A rack tablet is a kiosk. It boots unattended into full-screen
 mode, nobody signs in to it, and there is no keyboard in front of a squat rack. But it
-still has to register itself, ask which rack it is, read a plan, and submit a set.
+still has to make its rack, read a plan, and submit a set.
 
 **What we rejected, and why.** Giving each tablet its own credential — provisioning,
 storing and rotating a secret on a device that lives in a public room and gets
 periodically wiped, for a network that is already private, offline, and has no route
 to the internet.
 
-**What it cost — say this out loud.** **Anyone who joins the gym Wi-Fi can read
-training data and submit sets.** That is an accepted trade. It is why the Wi-Fi
-password matters more than it looks, and why the wall display shows no names
-(see {doc}`../../journal/core/room-display`). If this ever runs on a network that is not private, this is
-the first decision to revisit — and the hosted service is that network: see
+**What it cost.** On a local install the Wi-Fi password is the lock, so treat it like one. Online
+the network isn't private, so almost every route takes a login: see
 {doc}`../../journal/core/remote/access`.
 
 ## A login's role comes from what it is attached to
@@ -68,18 +65,18 @@ athlete login could exist.
 | Common | active and attached to the school's common login (`CommonLogin.user`): the one login every rack tablet and TV online shares (spec 18). On top of each route's online rule, a second rule says what it may do: the rack and set routes only for racks its own device made, and read-only the running session, statuses, an athlete's day (someone in the session) and the room display. Refused everywhere else |
 | None | anything else: **refused everywhere, including at sign-in** |
 
-Every permission class asks that one function. `IsCoach` kept its name on purpose: 43
-routes already used it, and its meaning became the one the name always claimed. Sign-in
+Every permission class asks that one function. `IsCoach` kept its name on purpose: its
+meaning became the one the name always claimed. Sign-in
 and "who am I" report the role, so a screen knows who it is talking to before it asks
 for anything.
 
 - **Refused by default.** A login attached to nothing, or to more than one of a coach
   profile, an athlete record and the common login, gets nothing. That is the safe answer to a half-made account, and
   to any new kind of login nobody has planned for yet.
-- **Archiving an athlete switches their login off**, and bringing them back switches it
-  on. The rule lives on the athlete record's own save step, not in the archive route, so
-  no route can archive an athlete and forget the login. It acts only when
-  archived-or-not actually changes.
+- **Deactivating an athlete switches their login off**, and Reactivate switches it
+  on. The rule lives on the athlete record's own save step, not in the route, so
+  no route can deactivate an athlete and forget the login. It acts only when
+  active-or-not actually changes.
 - **Renewing a sign-in asks the same question.** The stock renewal route only checked
   that the renewal token was genuine, and so kept issuing tokens to a switched-off login
   for up to a week. Each was refused when used; the renewal now refuses too.
@@ -91,48 +88,53 @@ for anything.
 - *A `role` column on the user table.* It means swapping the user model in a project
   that already has data.
 - *Head-coach and assistant powers.* The label on a training group stays a display
-  label and is never checked. One coach role; the administrator flag adds exactly one
-  thing.
+  label and is never checked. One coach role; the administrator flag adds the few things
+  listed above.
 
 **What it cost.**
 
 - A coach who also lifts cannot use one login for both. They get a separate athlete
   record, like any other athlete.
-- 37 older tests created a bare login and called it a coach. Each now gives its user a
-  coach profile. No check was loosened to make an old test pass.
 - Coach routes are found by a test that reads the URL configuration, so a route added
   later is covered without anyone remembering. The price is that the test sends
   stand-in requests to every coach route, and a view that fails on a stand-in address
   has to be told apart from a view that refused the caller.
-- There is still no way to bring an archived athlete back from a screen. The server
-  rule exists; the button comes with the archived-athletes work in Analytics.
 
 ## Signing in, and coach logins
 
 These routes live in the project's own `urls.py` (`django/basestation_config/urls.py`)
 beside sign-in, not in the app's. The generated table under "Signing in and accounts"
-further down lists them too, with the two athlete login-link routes added since; this
-table is the story of the first eight. They came with the coach-accounts work, written
-by Braydon and brought into this repository in October 2026.
+further down lists them too, with the athletes' login-link and common-login routes. The
+first of them came with the coach-accounts work, written by Braydon and brought into this
+repository in October 2026.
 
 | Route | Methods | Access | What it does |
 |---|---|---|---|
-| `/api/auth/login/` | `POST` | open | Username and password in; tokens out, plus whether a password change is due |
+| `/api/auth/login/` | `POST` | open | Username and password in; tokens out, and who signed in (role) |
+| `/api/auth/coach-link/lookup/` | `POST` | remote only · open, **needs a login link** | What a coach's login link is for: `{kind: "new", first_name, last_name}` or `{kind: "reset", username}`. One `404` for every link that doesn't work (spec 17) |
+| `/api/auth/coach-link/redeem/` | `POST` | remote only · open, **needs a login link** | Use it: a new coach's login (username and password they choose, never an administrator) or a coach's new password; the link is spent and the reply is what signing in gives |
+| `/api/auth/code/check/` | `POST` | local only · open, **needs a login code** | The same question about a typed code. One `400` for every code that doesn't work |
+| `/api/auth/code/` | `POST` | local only · open, **needs a login code** | Use a typed code, the same way |
 | `/api/auth/refresh/` | `POST` | open | A fresh access token from a refresh token |
 | `/api/auth/setup/` | `GET` | open | Whether this installation still needs claiming, and whether a setup code is waiting |
 | `/api/auth/setup/` | `POST` | open, **needs the setup code** | Creates the first administrator. Refused for good once anyone exists |
-| `/api/auth/me/` | `GET` | 🔒 any login | Who is signed in: username, administrator or not, password change due or not |
+| `/api/auth/me/` | `GET` | 🔒 any login | Who is signed in: login id, username, name, administrator or not |
+| `/api/auth/me/` | `PATCH` | 🔒 coach | Set your own first and last name (spec 17) and nickname (spec 20.1). Nobody else's: there is no id to aim at |
 | `/api/auth/password/` | `POST` | 🔒 any login | Change your own password |
-| `/api/coaches/` | `GET` `POST` | 🔒 administrator | List the coaches; add one with a temporary password, shown once |
-| `/api/coaches/{id}/` | `PATCH` | 🔒 administrator | Deactivate, reactivate, make or remove an administrator |
-| `/api/coaches/{id}/reset/` | `POST` | 🔒 administrator | A new temporary password for that coach |
+| `/api/coaches/` | `GET` | 🔒 administrator | The coaches (with "needs a reset", and any waiting reset), and the unused invitations |
+| `/api/coaches/invite/` | `POST` | 🔒 administrator | A login link for a new coach, by name, given once and emailed if asked; on a local install a typed code |
+| `/api/coaches/codes/{id}/` | `POST` `PATCH` `DELETE` | 🔒 administrator | An invitation's link or code again (the old one stops), its kept email; cancel any unused one |
+| `/api/coaches/directory/` | `GET` | 🔒 coach | Every active coach as `{id, name}`, sorted by name: who can be picked for a group (spec 17) |
+| `/api/coaches/{id}/` | `PATCH` | 🔒 administrator | Deactivate, reactivate, make or remove an administrator, keep their email. Refused for a login that was an administrator before you. A head coach can't be deactivated (`409`) |
+| `/api/coaches/{id}/reset/` | `POST` | 🔒 administrator | A reset link or code for that coach (their older one stops); their password keeps working until it is used. An administrator's is only emailed to them. Refused for a login that was an administrator before you |
 
-`POST` to sign-in, setup and password is limited by the web server to ten attempts a
-minute from one address. That's the local install's nginx. Online there is no nginx in
-front, so Django counts **wrong** attempts itself (`coach_auth.py`): a sign-in is refused
-for a minute after 10 wrong passwords for one username, or 60 from one address; a setup
-code, login link or sensor code after 10 wrong tries from one address. The counts live
-in Postgres, so all of a school's web workers share them.
+`POST` to sign-in, setup, password and the two login-code routes is limited by the web
+server to ten attempts a minute from one address. That's the local install's nginx. Online
+there is no nginx in front, so Django counts **wrong** attempts itself
+(`attempt_limits.py`): past a limit a password needs a small sum first, and 300 wrong
+passwords in a day close one login's password to devices it wasn't used on before. The
+counts live in Postgres, so all of a school's web workers share them. Every number is in
+{doc}`security`.
 
 **What forced it.** There was one login, `coach` / `coachpass`, typed into the form
 for you. On a gym's closed Wi-Fi that was an accepted shortcut. On a server on the
@@ -145,15 +147,29 @@ internet it is an open door.
 - **One coach role, and one administrator flag.** Every coach can do everything in the
   workspace. The flag did exactly one thing: it let a coach manage coach logins. (Online
   it has since gained a few more; see "The permission rule" above.)
-- **A temporary password opens the change-password route and nothing else.** While a
-  change is due, every coach route answers `403` with `code: password_change_required`.
-  It is `403` and never `401` on purpose: the screens treat `401` as "your login is
-  gone" and throw it away, which would bounce the coach back to the sign-in form
-  forever.
+- **A coach gets in with a one-time login link or code, never a password someone else chose** (spec 17
+  Phase 4, which replaced spec 01's temporary passwords). An administrator invites a coach
+  by name, or resets one, and hands over a secret that works once for 24 hours: online a link,
+  like the athletes' (Devin, 2026-12-23), on a local install an 8-character code that can be
+  read out with no internet. The one local/remote setting decides, and the other kind's
+  routes answer `404`;
+  the coach picks their own username and password with it. A reset keeps the same login,
+  so groups and blocks still point at it, and the old password works until it is
+  used. A link points at the school's own address from its settings (`SITE_ADDRESS`), never at
+  the address a request claims to have come to. There is no half-finished login any more, so the old `password_change_required`
+  lock went with it. Logins still on a temporary password when the change shipped had it
+  switched off (migration 0064) and show **Needs a reset** on Coaches.
+- **Nobody changes a login that was an administrator before theirs** (spec 17.1). Every administrator
+  used to be equal, so one stolen login could lock out whoever set the school up. The first time a
+  login ever became an administrator decides, whoever claimed the install comes first, an
+  administrator's reset goes only to their own email, and changing the order takes the server. No
+  reply says who came first. See {doc}`security`.
 - **The coaches list is the logins that have a coach profile**, not every login. They
-  are the same thing today. They stop being the same the day athletes can sign in.
-- **What the website cannot do takes the machine.** `setup_code`, `make_admin` and
-  Django's own `changepassword` are commands, not routes.
+  aren't the same thing: athletes and the shared rack tablets have logins too.
+- **What the website cannot do takes the machine.** `setup_code`, `make_admin`, `founding_admin`,
+  `reset_coach_logins` and Django's own `changepassword` are commands, not routes. A sole administrator who forgets
+  their own password is the one case: `docker compose exec django python manage.py
+  changepassword <username>` on the box (see the local install guide).
 
 **What we rejected, and why.**
 
@@ -165,19 +181,19 @@ internet it is an open door.
 - **Letting the first visitor become the administrator.** That is a race a student
   can win.
 - **Email password recovery for coaches.** It means collecting email addresses and
-  sending mail from a box that is often offline. An administrator resets a coach's
-  password and hands them a temporary one. That's still how it works. Athletes came
-  later and work differently: a coach gives each one a **login link** (used once, good
-  for 3 days), copied or, online, emailed from the roster (see "Signing in and
+  sending mail from a box that is often offline. There is no "forgot my password" button: an
+  administrator gives a coach a login code to read out, or online a login link to copy or
+  email. Athletes came
+  later and work much the same: a coach gives each one a **login link** (used once, good
+  for 3 days; a password reset, 24 hours), copied or emailed from the Roster (see "Signing in and
   accounts" below and {doc}`../../journal/core/remote/access`).
 
 **What it cost.**
 
 - **A box whose only administrator forgets their password needs someone at the
   machine.** There is no way round that from the website, and there is not meant to be.
-- **For a moment, two people know a new coach's password.** It is temporary and it is
-  locked to the change-password form, but it still does not expire. Expiring one-time
-  links exist for athletes only; coaches still get a temporary password.
+- **An administrator has to be there.** A coach who forgot their password waits for an
+  administrator to give them a code; nothing on the sign-in screen sends one by itself.
 - **Room Layout needed an administrator at first.** Assigning tablets to racks and
   linking sensors were locked to the old staff flag before any of this existed. With
   more than one coach that was wrong, so on October 7, 2026 it was opened to every
@@ -192,15 +208,12 @@ Scattered token handling is how one screen quietly ends up unauthenticated, or h
 token refresh fixes three screens and misses the fourth. The token lives in browser
 storage on purpose, so a page refresh does not sign a coach out mid-session.
 
-## Route order is load-bearing
+## Fixed words before ids
 
-Some routes are catch-alls — `racks/<device_id>/` matches almost anything in that
-position, including the literal word `register`.
-
-**They are registered last on purpose.** The specific routes above them must match
-first, or the catch-all swallows them and they all break at once. **Add new routes
-above the catch-alls.** This produces a confusing 404 on an endpoint you can see in
-the file.
+A few addresses take either a fixed word or an id in the same place: `racks/mine/` and
+`racks/3/name/`, or `school-sensors/code/` and `school-sensors/<sensor id>/`. A sensor's id is
+text, so it would match the word too. **The fixed one is registered first.** Get it the wrong
+way round and you see a confusing 404 on an address you can see in the file.
 
 <!-- ROUTES SECTION START — generated by docs/refresh-routes.py -->
 
@@ -222,9 +235,9 @@ Health, and the settings an operator changes before a real gym uses the box.
 | `/api/health/` | `GET` | open | 200 when the app can serve and the database answers, 503 when it cannot | `health` |
 | `/api/system/info/` | `GET` | open | Which kind of installation this is, and which build | `system_info` |
 | `/api/system/status/` | `GET` | 🔒 coach | Coach-only | `system_status` |
-| `/api/system/wifi-password/` | `POST` | 🔒 administrator | Queue a Wi-Fi password change for the host agent to apply | `change_wifi_password` |
-| `/api/system/wifi/` | `GET` | 🔒 coach | Room Layout's Rack Wi-Fi card: the network's name and whether its password is still the default (None when this machine can't tell) | `rack_wifi_info` |
-| `/api/system/wifi/password/` | `GET` | 🔒 coach | Show: the Wi-Fi password, for a coach joining a new device | `rack_wifi_show` |
+| `/api/system/wifi-password/` | `POST` | local only · 🔒 administrator | Queue a Wi-Fi password change for the host agent to apply | `ChangeWifiPasswordView` |
+| `/api/system/wifi/` | `GET` | local only · 🔒 coach | Room Layout's Rack Wi-Fi card: the network's name and whether its password is still the default (None when this machine can't tell) | `rack_wifi_info` |
+| `/api/system/wifi/password/` | `GET` | local only · 🔒 coach | Show: the Wi-Fi password, for a coach joining a new device | `rack_wifi_show` |
 <!-- routes:system:end -->
 
 :::::
@@ -268,17 +281,11 @@ Rack screens, and the sensors on them.
 
 :::::
 
-### Known gap: nothing can un-assign a rack
-
-`racks/<device_id>/` only ever *sets* a rack number. **Nothing clears one**, and
-`racks/unassigned/` only lists tablets with no number — so a tablet assigned once can
-never return to that list. See the deadlock in {doc}`../../journal/core/rack-screen`.
-
 ## People
 
 Athletes, the groups they train in, and the staff who run those groups.
 
-:::::{dropdown} 14 routes
+:::::{dropdown} 18 routes
 
 <!-- routes:people:start -->
 | Route | Methods | Access | What it does | Handler |
@@ -287,11 +294,15 @@ Athletes, the groups they train in, and the staff who run those groups.
 | `/api/athletes/<int:athlete_id>/` | `GET,PATCH,DELETE` | 🔒 coach | Coach-only: read or update one lifter | `athlete_detail` |
 | `/api/athletes/<int:athlete_id>/notes/` | `GET,POST` | 🔒 coach | Coach-only: an athlete's notes (GET), or a new one (POST) | `athlete_notes` |
 | `/api/athletes/<int:athlete_id>/notes/<int:note_id>/` | `PATCH,DELETE` | 🔒 coach | Coach-only: change one note's text (PATCH), or remove it (DELETE) | `athlete_note` |
-| `/api/athletes/<int:athlete_id>/login-link/` | `GET,POST,DELETE` | 🔒 coach | GET: why a new link can't be made, so the row can say it before anyone presses | `athlete_login_link` |
-| `/api/athletes/<int:athlete_id>/login-link/send/` | `POST` | 🔒 coach | Email a link to the address typed | `athlete_login_link_send` |
+| `/api/athletes/<int:athlete_id>/login-link/` | `GET,POST,DELETE` | remote only · 🔒 coach | GET: why a new link can't be made, so the row can say it before anyone presses | `athlete_login_link` |
+| `/api/athletes/<int:athlete_id>/login-link/send/` | `POST` | remote only · 🔒 coach | Email a link to the address typed | `athlete_login_link_send` |
 | `/api/athletes/<int:athlete_id>/login/` | `DELETE` | 🔒 coach | Remove this athlete's login | `athlete_login` |
+| `/api/athletes/<int:athlete_id>/reactivate/` | `POST` | 🔒 coach | Coach-only: bring a deactivated athlete back, with their groups, wristband and login (services/athlete_accounts.py) | `athlete_reactivate` |
+| `/api/athletes/<int:athlete_id>/for-good/` | `DELETE` | 🔒 coach | Coach-only: delete an athlete's account for good | `athlete_delete_for_good` |
 | `/api/athletes/<int:athlete_id>/email/` | `PUT` | remote only · 🔒 coach | Keep, change or clear an athlete's email, sending nothing (spec 13b, Devin 2026-11-29) | `athlete_email` |
 | `/api/athletes/<int:athlete_id>/sensors/<str:node_id>/` | `DELETE` | remote only · 🔒 coach | Remove an athlete's sensor (lost, stolen, or passed on) | `athlete_sensor` |
+| `/api/athletes/<int:athlete_id>/sensors/<str:node_id>/disconnect/` | `POST` | remote only · 🔒 coach | Stop an athlete's sensor | `athlete_sensor_disconnect` |
+| `/api/athletes/<int:athlete_id>/sensors/<str:node_id>/reconnect/` | `POST` | remote only · 🔒 coach | Let a disconnected sensor back in, with the token it already has | `athlete_sensor_reconnect` |
 | `/api/training-groups/` | `GET,POST` | 🔒 coach | Coach-only: list or create TrainingGroups | `training_groups_view` |
 | `/api/training-groups/<int:group_id>/athletes/` | `GET,POST,DELETE` | 🔒 coach | Coach-only: who is in this TrainingGroup | `training_group_athletes_view` |
 | `/api/training-groups/<int:group_id>/coaches/` | `GET,POST,PATCH,DELETE` | 🔒 coach | Coach-only: who runs this TrainingGroup | `training_group_coaches_view` |
@@ -370,13 +381,13 @@ creates its Training Session and roster. Starting that Session is a separate req
 
 The live session, and the room's current picture.
 
-:::::{dropdown} 12 routes
+:::::{dropdown} 14 routes
 
 <!-- routes:running-a-training-day:start -->
 | Route | Methods | Access | What it does | Handler |
 |---|---|---|---|---|
 | `/api/room-state/` | `GET` | local: open · online: coach, or an athlete on the running session (read only); tablets: read | The live picture of the room, for the wall display and the coach tablet | `room_state` |
-| `/api/sessions/` | `POST` | 🔒 coach | Coach-only: start a training session | `sessions_view` |
+| `/api/sessions/` | `GET,POST` | 🔒 coach | Coach-only | `sessions_view` |
 | `/api/sessions/active/` | `GET` | local: open · online: anyone signed in; tablets: read | The rack tablet's ONE startup fetch (open, no login) | `sessions_active` |
 | `/api/sessions/active/athlete/<int:athlete_id>/progress/` | `GET` | local: open · online: coach, or the athlete asked about; tablets: read | The rack's athlete DAY-VIEW (open, no login) | `athlete_progress` |
 | `/api/sessions/active/status/` | `GET` | local: open · online: anyone signed in; tablets: read | Room state for the active session: each athlete's live status + since-when | `session_status` |
@@ -385,6 +396,8 @@ The live session, and the room's current picture.
 | `/api/sessions/<int:session_id>/` | `PATCH` | 🔒 coach | Coach-only: update a session | `session_detail` |
 | `/api/sessions/<int:session_id>/name/` | `PATCH` | 🔒 coach | Rename a staged or running session without going through the end-day action | `session_name` |
 | `/api/sessions/<int:session_id>/join/` | `POST` | remote only · athlete | Join a session online: get your own rack, checked in, with your own sensor on it | `session_join` |
+| `/api/sessions/<int:session_id>/link/` | `GET` | 🔒 coach | A coach's view of a session link: its state, and once ended its report's four numbers | `session_link` |
+| `/api/sessions/<int:session_id>/link/tablet/` | `GET` | remote only · open | The rack tablet's view of a session link: the name, the day, and whether it has ended | `session_link_tablet` |
 | `/api/sessions/<int:session_id>/participation/` | `GET,POST,DELETE` | 🔒 coach | Coach-only: which TrainingGroups are training in this session, and what they're doing | `session_participation_view` |
 | `/api/sessions/<int:session_id>/start/` | `POST` | 🔒 coach | Coach-only: start a session that was created ahead of time | `session_start` |
 <!-- routes:running-a-training-day:end -->
@@ -421,8 +434,7 @@ Sets, reps, prescriptions, maxes, and everything derived from them.
 
 An athlete is **Behind** when they were slower than the training day before on at least 3 of
 their last 5 training days. It's judged on their whole history, never the date range, and an
-athlete with too few days is simply not Behind. The rule is in `services/trends.py`, ported
-from the browser's (`groupHistory.ts`, kept as the reference until spec 16 Phase 4).
+athlete with too few days is simply not Behind. The rule is in `services/trends.py`.
 
 `GET /api/analytics/trends/`, coach only, in both modes:
 
@@ -461,8 +473,8 @@ appears in each movement of the rack's plan data next to `barbell`.
 
 Every set keeps both `avg_velocity` and `peak_velocity`, so changing a movement's metric
 rewrites nothing. Behind compares each set by its movement's metric
-(`services/velocity_metric.JUDGED_SPEED`). The rack screen, zones, records and the Athlete
-tab move onto it in a later phase.
+(`services/velocity_metric.JUDGED_SPEED`), and so do the rack screen, zones, records and
+the coach's analytics. The screens use the same rule in `lib/judgedSpeed.ts`.
 
 When a session ends, each frozen set keeps its movement's metric, so a report says what
 was true that day. The report reader sends it as each set's `velocity_metric`; a report
@@ -513,7 +525,7 @@ peak for a peak movement, the mean for everything else. For a mean movement noth
 ### A coach opens an athlete's progress (spec 16 Phase 8)
 
 - **`GET /api/analytics/athlete/{id}/progress/?from=&to=`**: coach only, on a gym box and
-  online, for any athlete, archived ones included (their history is kept). The answer is
+  online, for any athlete, deactivated ones included (their history is kept). The answer is
   exactly what that athlete's own My Recent Progress gets (`athlete_progress.progress_for`),
   without `pdf_max_days` (a coach's PDFs are in History). An unknown athlete gets 404
   `{"error": "athlete not found"}`, and a bad range gets 400 `{"range": …}`, like the other
@@ -533,7 +545,7 @@ peak for a peak movement, the mean for everything else. For a mean movement noth
 Each note is its own row (`AthleteNote`). Coach only, on a gym box and online; an athlete,
 the common login and no login get 401 or 403 on every one of these.
 
-- **`GET /api/athletes/{id}/notes/`**: the athlete's notes, newest first, archived athletes'
+- **`GET /api/athletes/{id}/notes/`**: the athlete's notes, newest first, deactivated athletes'
   included. Each is `{id, text, author_name, source, session, created_at, edited_at}`:
   - `author_name` is the coach's name, or null when nobody is known: a note copied from
     the old single text, or one whose login was deleted from the database (the app only
@@ -551,7 +563,7 @@ the common login and no login get 401 or 403 on every one of these.
 - **Text:** trimmed, then kept and returned as typed, plain text (never HTML). Empty, over
   4,000 characters, not text, or holding a NUL character: 400 `{"text": […]}`. A longer note
   copied from the old text can be edited as long as it doesn't grow.
-- **An archived athlete:** adding, changing or removing is 409
+- **A deactivated athlete:** adding, changing or removing is 409
   `{"code": "athlete_archived", …}`.
 - **`notes` is no longer on the athlete record** (`/api/athletes/` and `/api/athletes/{id}/`);
   migration 0062 copied each athlete's text into rows and 0063 dropped the column.
@@ -639,9 +651,9 @@ one end of the range without the other, a range outside 1 to `reps` or with its 
 or a warm-up missing one of its three. Sending one end moves it and keeps the other. Sending 1 to `reps`
 saves both empty. A PATCH that lowers `reps` keeps the range's rep numbers: it clips the end (4–6 at 5 reps
 is 4–5), or clears the range when the reps end before it starts (every rep counts); the response carries
-the result. A program's rows have
-no write route yet (spec 14 Phases 1 and 4); they get the rule when a block is copied into a program, and
-`POST /api/training-programs/{id}/promote/` copies it back up. The columns are listed once,
+the result. A program's rows
+take the same fields on the same routes under `/api/training-programs/{id}/`. They get the rule when a
+block is copied into a program, and `POST /api/training-programs/{id}/promote/` copies it back up. The columns are listed once,
 `models.PRESCRIPTION_FIELDS`, so a copy carries them all.
 
 `count_reason` gains three answers: `before_counted` (a place before the range), `after_counted` (a place
@@ -735,39 +747,45 @@ Two routes for all three kinds of sheet.
 :::::
 
 
-
-
 ## Signing in and accounts
 
 Sign-in, first-run setup, coach accounts, and athletes using a login link.
 
-:::::{dropdown} 15 routes
+:::::{dropdown} 23 routes
 
 <!-- routes:signing-in-and-accounts:start -->
 | Route | Methods | Access | What it does | Handler |
 |---|---|---|---|---|
 | `/api/common-login/` | `GET` | remote only · 🔒 coach | The card: set up or not, its username, and the devices signed in with it | `common_login` |
 | `/api/common-login/set-up/` | `POST` | remote only · 🔒 administrator | Make the common login: a username and a password, typed by an administrator | `common_login_set_up` |
-| `/api/common-login/password/` | `POST` | remote only · 🔒 administrator | A new password, typed by an administrator | `common_login_password` |
+| `/api/common-login/password/` | `POST` | remote only · 🔒 administrator | A new password, typed by an administrator | `CommonLoginPasswordView` |
 | `/api/common-login/show/` | `POST` | remote only · 🔒 coach | Show: the password, for a coach about to sign a tablet in | `common_login_show` |
 | `/api/common-login/devices/<int:device_pk>/sign-out/` | `POST` | remote only · 🔒 coach | Sign one device out (a lost or stuck tablet) | `common_device_sign_out` |
 | `/api/auth/setup/` | `GET,POST` | open | First-run enrollment | `SetupView` |
-| `/api/auth/me/` | `GET` | signed in | "Who am I": any signed-in login may ask, whatever its role | `CoachSessionView` |
+| `/api/auth/me/` | `GET,PATCH` | signed in | "Who am I": any signed-in login may ask, whatever its role | `CoachSessionView` |
 | `/api/auth/password/` | `POST` | signed in | Let a signed-in coach replace their own password | `PasswordChangeView` |
-| `/api/auth/login-link/lookup/` | `POST` | open | "Who is this link for?" Only that athlete's name: the page says "Hi <name>" | `LoginLinkLookupView` |
-| `/api/auth/login-link/redeem/` | `POST` | open | Use the link: make the athlete's login, and sign them straight in | `LoginLinkRedeemView` |
-| `/api/coaches/` | `GET,POST` | 🔒 administrator | List every coach login, or create one with a temporary password (administrators) | `CoachListView` |
-| `/api/coaches/<int:user_id>/` | `PATCH` | 🔒 administrator | Change one coach login: switch it off or on, or make it an administrator | `CoachDetailView` |
-| `/api/coaches/<int:user_id>/reset/` | `POST` | 🔒 administrator | Give one coach a new temporary password, to change at their next sign-in | `CoachResetPasswordView` |
+| `/api/auth/login-link/lookup/` | `POST` | remote only · open | "Who is this link for, and what does it do?" Only that athlete's name (the page says "Hi <name>"), `does` (create, sign_in or password) and, when they have one, their username | `LoginLinkLookupView` |
+| `/api/auth/login-link/redeem/` | `POST` | remote only · open | Use the link: make the athlete's login or set its new password if that is what the link does, and sign them straight in | `LoginLinkRedeemView` |
+| `/api/auth/coach-link/lookup/` | `POST` | remote only · open | "Who is this coach's link for?" A new coach's name, or the username whose password it resets | `CoachLinkLookupView` |
+| `/api/auth/coach-link/redeem/` | `POST` | remote only · open | Use a coach's link: a new coach's login, or a coach's new password; then sign them in | `CoachLinkRedeemView` |
+| `/api/auth/code/check/` | `POST` | local only · open | "What is this code for?" A new coach (with the name they were invited by), or the username whose password it resets | `LoginCodeCheckView` |
+| `/api/auth/code/` | `POST` | local only · open | Use the code: a new coach's login, or a coach's new password; then sign them in, with the same reply signing in gives | `LoginCodeUseView` |
+| `/api/coaches/` | `GET` | 🔒 administrator | Every coach login, and the invitations nobody has used yet (administrators) | `CoachListView` |
+| `/api/coaches/invite/` | `POST` | 🔒 administrator | A login link (or code) for a new coach: they choose their own username and password with it | `CoachInviteView` |
+| `/api/coaches/codes/<int:code_id>/` | `POST,PATCH,DELETE` | 🔒 administrator | One login code: an invitation's code again, its kept email, or cancel any code | `CoachCodeView` |
+| `/api/coaches/directory/` | `GET` | 🔒 coach | Who can be picked for a group (spec 17): every active coach, by name | `CoachDirectoryView` |
+| `/api/coaches/<int:user_id>/` | `PATCH` | 🔒 administrator | Change one coach login: switch it off or on, make it an administrator, or keep its email | `CoachDetailView` |
+| `/api/coaches/<int:user_id>/reset/` | `POST` | 🔒 administrator | A reset link (or code) for one coach: they choose a new password with it, on the same login | `CoachResetPasswordView` |
 | `/api/auth/login/` | `POST` | open | Sign in with a username and password, coach or athlete; wrong tries are slowed down | `CoachTokenObtainPairView` |
 | `/api/auth/refresh/` | `POST` | open | Renew a sign-in, refused for a login that was switched off or lost its role | `CheckedTokenRefreshView` |
+| `/api/auth/sign-out/` | `POST` | open | Sign out: end this sign-in on the server too, with every renewal of it, so a copy taken from the device stops as well (spec 18.2) | `SignOutView` |
 <!-- routes:signing-in-and-accounts:end -->
 
 :::::
 
 ## Sensors online
 
-An athlete's own sensor: a one-time code to add it, the sensor claiming itself with it, and removing it (spec 14). Remote only.
+An athlete's own sensor: a one-time code to add it, the sensor claiming itself with it, and removing it. Remote only. The school's own sensors are here too, and a gym box has those.
 
 :::::{dropdown} 7 routes
 
@@ -799,18 +817,17 @@ An online athlete's own pages: Home, their past sessions, their progress (spec 1
 | `/api/athlete/sessions/` | `GET` | remote only · athlete | The signed-in athlete's ended sessions, newest first, 20 at a time (?before= for the next page) | `athlete_sessions` |
 | `/api/athlete/progress/` | `GET` | remote only · athlete | My Recent Progress for the signed-in athlete: their own trends over ?from= to ?to= (whole days) | `my_progress` |
 | `/api/athlete/progress/report/` | `GET` | remote only · athlete | The signed-in athlete's own sets from ?from= to ?to= as a PDF, in the daily report's layout | `my_progress_report` |
-| `/api/athlete/sessions/<int:session_id>/` | `GET` | remote only · athlete | One session the signed-in athlete lifted in: their own sets by movement, with totals | `athlete_session` |
+| `/api/athlete/sessions/<int:session_id>/` | `GET` | remote only · athlete | One session of the signed-in athlete's: their own sets by movement, with totals; or, for an ended session they were on but didn't lift in, its banner and `lifted: false` (spec 16c) | `athlete_session` |
 <!-- routes:the-athlete-s-pages:end -->
 
 :::::
-
 
 
 ## School usage
 
 How many of the school's athletes lifted each week, for the usage screens (spec 13).
 
-:::::{dropdown} 9 routes
+:::::{dropdown} 11 routes
 
 <!-- routes:school-usage:start -->
 | Route | Methods | Access | What it does | Handler |
@@ -819,11 +836,13 @@ How many of the school's athletes lifted each week, for the usage screens (spec 
 | `/api/usage/months/` | `GET` | 🔒 coach | Every counted month, newest first, with its period and totals; plus the paid school's season average since purchase | `usage_months` |
 | `/api/usage/months/<str:month>/` | `GET` | 🔒 coach | One month as yyyy-mm: its Monday-assigned weeks, own-login shares, groups, totals, sensor and rack use | `usage_month` |
 | `/api/usage/trial/` | `GET` | 🔒 coach | The school's trial, live while it runs and frozen after it ends: both targets, weeks, totals, groups, account peaks, hybrid speed changes and the Trial Summary | `usage_trial` |
+| `/api/usage/trials/` | `GET` | 🔒 coach | "Past trials": every trial that has begun, newest first, each with its dates (first:last, the key to read it by), `is_newest`, weeks, both targets' averages and whether it met them, from its own report | `usage_trials` |
+| `/api/usage/trials/<str:dates>/` | `GET` | 🔒 coach | One trial by its dates as first:last (2027-01-11:2027-02-07), in the same shape as usage/trial/ | `usage_trial_by_dates` |
 | `/api/usage/year/<str:year>/` | `GET` | 🔒 coach | The yyyy-yy August–July Summary, for every coach only during the current paid subscription's renewal window | `usage_year` |
-| `/api/usage/limits/` | `GET` | 🔒 coach | For every coach: athlete accounts and coach seats used, the limit, the cushion and the count bar's state, any heads-up (admin coaches) and the over-limit clock | `usage_limits` |
-| `/api/usage/notices/dismiss/` | `POST` | 🔒 coach | This coach closed a notice, so it stays closed: a heads-up ("near", "nearer", "limit") until the next threshold, the "over_limit" banner for the rest of the day (both with "kind": "athletes" or "coaches"), or the "renewal" notice until the next renewal date | `usage_dismiss_notice` |
-| `/api/usage/subscription/` | `GET` | 🔒 administrator | The Subscription tab: the subscription in force, used against its limits, the renewal date and window, a running add-on's end date, the subscription updates and invoices (newest first), how to reach Devin, the billing link (null until there is one), who will be or is paused (newest first), and what the request dialog is pre-filled with | `UsageSubscriptionView` |
-| `/api/usage/requests/` | `POST` | 🔒 administrator | The request dialog: record what an admin coach is asking Devin for ("asked_for", with an optional "note"), beside the school's use at that moment, and tell Devin | `UsageRequestView` |
+| `/api/usage/limits/` | `GET` | 🔒 coach | For every coach, on every page: the school's `stretch` (none / during / end_of_trial / paying / renewal_window / renewal_overdue / coming_back, the one rule every usage screen follows), athlete accounts and Coach Accounts used, the limit, the cushion and the count bar's state (none on Elite until its limits are recorded), where each plan would end when nothing is limited (a trial, its 2 weeks after, that Elite), any heads-up (admin coaches), the over-limit clock, and only when they show: the renewal or overdue notice, what the welcome-back card needs, and for a regular coach the admin coaches' names to ask | `usage_limits` |
+| `/api/usage/notices/dismiss/` | `POST` | 🔒 coach | This coach closed a notice, so it stays closed: a heads-up ("near", "nearer", "limit") until the next threshold, the "over_limit" banner for the rest of the day (both with "kind": "athletes" or "coaches"), the "renewal" notice until the next renewal date, or the "renewal_overdue" notice for the rest of the day | `usage_dismiss_notice` |
+| `/api/usage/subscription/` | `GET` | 🔒 administrator | The Subscription tab: the subscription in force, the picker (every tier and add-on pack on offer, the school's own plan, the packs a box opens with, what every subscription includes; amounts are null until prices are shown), used against its limits, the renewal date and window, a running add-on's end date, the subscription updates (each trial one row with its result) and invoices (newest first), "Request sent on …" until the record next changes, the operator's name and how to reach them, the billing link (null until there is one), who will be or is paused (newest first), the trial bonuses (null unless the school can still earn or claim them), and who a request is from | `UsageSubscriptionView` |
+| `/api/usage/requests/` | `POST` | 🔒 administrator | The picker's request: record the `tier` an admin coach asks for, with its `packs` ({"team": 1}; a pack always needs a tier, Starter at minimum) and an optional `note`, beside the school's use at that moment, and email it | `UsageRequestView` |
 <!-- routes:school-usage:end -->
 
 :::::
@@ -835,9 +854,38 @@ since the current paid purchase. `totals.lifted_online` is absent when there are
 `totals.records` contains `total`, `max_highs`, `heaviest` and `fastest`.
 
 Trial `stretch` is `during`, `end_of_trial`, `paying`, `renewal_window` or `coming_back`.
-`what_fits` includes observed account peaks, covering paid options, and whether older rows
-needed a current-count fallback. Speed results have `method: normalized` or `same_load`;
+While a trial runs, `weekly_average` counts its finished weeks only; once it is over every week
+of it counts, a last week cut short included. `what_fits` includes observed account peaks, the
+closest fit (`services/plans.py`, the one home of tiers, packs and prices; for a school with a plan
+running, never a smaller one than it has), and whether older rows
+needed a current-count fallback. `bonuses` (here and on `usage/subscription/`) is null unless a
+trial is running (`earned` false: a yearly request sent before it ends includes them) or ended with
+both goals met no more than 14 days ago (`earned` true): `trial_ends`, `claim_by`,
+`days_left`, the tier that `fits`, and each tier's `link` words and `items` (`note`: a small line;
+`value` in dollars is null for a coach who isn't an administrator and while prices are off). Only
+sensors are named; any other bonus is sent as a surprise. A tier priced by quote has no `items` but
+`mystery`: how many blurred `rows` to draw, and whether they are `priced`.
+Each tier and pack in the picker has `yearly`, `monthly` and `yearly_by_month`: the yearly price over
+12 months, rounded up to the next dollar. That one is only to show; every total uses `yearly`.
+A yearly request sent then lists them in its email to support; a monthly one carries none. Speed results have `method: normalized` or `same_load`;
 `left_out_count` reports real lifters without enough matching sensor data. Year routes return
 404 outside the current renewal window or for a different school-year label.
 
+
+## Export my data
+
+What a school has recorded, in a zip an administrator downloads, in every plan (spec 19): the spreadsheets they tick, or a complete copy (spec 20.1). A press only asks; a process of its own makes the file, never while a session is Live.
+
+:::::{dropdown} 4 routes
+
+<!-- routes:export-my-data:start -->
+| Route | Methods | Access | What it does | Handler |
+|---|---|---|---|---|
+| `/api/school/export/` | `GET,POST` | 🔒 administrator | The timeline of exports, newest first, and what can be ticked (GET), or ask for one to be made in the background (POST {kind, included}: 202, or 200 with the one already under way), even for a lapsed school | `SchoolExportView` |
+| `/api/school/export/estimate/` | `GET` | 🔒 administrator | How many rows each spreadsheet and the complete copy would hold, and how many rows a second this school's exports go at, slowest and fastest, for the page's estimate | `SchoolExportEstimate` |
+| `/api/school/export/<int:pk>/cancel/` | `POST` | 🔒 administrator | Stop an export that is waiting or being made; the half-written file goes | `SchoolExportCancel` |
+| `/api/school/export/<int:pk>/download/` | `GET` | 🔒 administrator | The export's zip, while it is kept (a day), noting when it was downloaded; 410 once it isn't, or before it is made; 404 for no such export | `SchoolExportDownload` |
+<!-- routes:export-my-data:end -->
+
+:::::
 <!-- ROUTES SECTION END -->

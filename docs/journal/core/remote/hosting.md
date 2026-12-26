@@ -23,7 +23,7 @@ it went.
 | Live updates in the browser | Mosquitto WebSockets, `ws://` | **the same Mosquitto**, behind TLS at Traefik | No new real-time layer needed |
 
 :::{warning}
-**Two jobs nginx did that Traefik doesn't.** On a local install, `nginx/nginx.conf` limits wrong-password tries and tells browsers never to keep a copy of sign-in replies. Online, **Django does both itself** in remote mode (spec 05). If you ever put a different proxy in front, don't move them back into it and assume both installs are covered.
+**Two jobs nginx did that Traefik doesn't.** On a local install, `nginx/nginx.conf` limits sign-in tries and tells browsers never to keep a copy of sign-in replies. Online, **Django does both itself** in remote mode (spec 05). If you ever put a different proxy in front, don't move them back into it and assume both installs are covered.
 
 nginx still exists online in one place: inside the React image, handing out the built pages as plain files. It's a file server there, not the proxy.
 :::
@@ -48,7 +48,7 @@ So nginx came out as the proxy, and each school got an Ingress, a short routing 
 
 **What worked:** a starter app, then the real stack, live on the internet on Oct 16. Kubernetes was super scary for me, even after learning containers. Getting this far was the biggest win of the project.
 
-**What broke, part 1: every visitor looked the same.** As ServiceLB forwards a visit, it writes its own address in place of the visitor's. The sign-in limit locks out an address after 10 wrong passwords in a minute. With every visitor sharing one address, one stranger's guesses would lock *everyone* out.
+**What broke, part 1: every visitor looked the same.** As ServiceLB forwards a visit, it writes its own address in place of the visitor's. The sign-in limit of the time locked out an address after 10 wrong passwords in a minute. With every visitor sharing one address, one stranger's guesses would lock *everyone* out.
 
 I measured it instead of assuming. A tiny test app that reports the address it sees was visited from my laptop, and it saw ServiceLB's internal address instead of mine.
 
@@ -73,7 +73,7 @@ after:   visitor ─▶ Dell ports ───────────────
 
   On 2026-12-11, spec 15c's security check found port 80 wasn't redirecting at all: every school answered over plain HTTP, sign-in included, even though this page said otherwise. I fixed it the same day with a redirect on Traefik's port 80 and the HSTS header on 443.
 - **One school = one namespace**, stamped from one template, at its own subdomain. The demo school is the second copy, so the template had to prove itself from day one.
-- **The home address can change**, so a small job in the cluster keeps the domain pointing at the house. The app domain is at Cloudflare (`*.edgeathlete.online`, since spec 13b in late November 2026): every five minutes the job checks the public address and makes two records match it, the bare domain and the wildcard `*.<domain>` that covers every school (`k8s/cluster/ddns-cloudflare.yaml`). Cloudflare's proxy stays off, so visitors still reach the Dell with their real address. The first domain was at Porkbun. `eactl` can still run an updater for an older Porkbun domain (`k8s/cluster/porkbun-ddns/`), but the Dell no longer has one: spec 15c retired the old name on 2026-12-11.
+- **The home address can change**, so a small job in the cluster keeps the domain pointing at the house. The app domain is at Cloudflare (since spec 13b in late November 2026): every five minutes the job checks the public address and makes two records match it, the bare domain and the wildcard `*.<domain>` that covers every school (`k8s/cluster/ddns-cloudflare.yaml`). Cloudflare's proxy stays off, so visitors still reach the Dell with their real address. The first domain was at Porkbun. `eactl` can still run an updater for an older Porkbun domain (`k8s/cluster/porkbun-ddns/`), but the Dell no longer has one: spec 15c retired the old name on 2026-12-11.
 
 :::{warning}
 **Changing Traefik's settings needs care.** k3s installs Traefik from a Helm chart, and these files change that chart's settings. A misspelled setting is silently ignored. One wrong name took the practice site down for about four minutes while I built this. Read the installed chart version's own `values.yaml` before changing anything.
@@ -94,11 +94,11 @@ Online, the broker has two WebSocket listeners, each on its own path on 443:
 
 ## How much one school can carry
 
-Each school's Django is **one copy running 3 web workers** (`k8s/app/base/django.yaml`). They are plain sync workers: each answers one request at a time, so a school answers **3 requests at once** and the rest wait their turn. Every athlete's rack screen, every phone watching the room and the coach's screens share those 3. A worker stuck for 60 seconds is replaced.
+Each school's Django is **one copy running 3 web workers of 4 threads each** (`k8s/app/base/django.yaml`), so a school answers up to **12 requests at once** and the rest wait their turn. It started as 3 plain workers, one request each; the threads came with v0.15.2 (Dec 10).
 
-Beside it in the same pod runs a small **readiness** container (`serve_readiness`, port 8081). Kubernetes asks it, not the web workers, whether the school is up: it checks that the web port accepts connections and Postgres answers. So a school whose 3 workers are all busy is slow, not taken out of service. It takes about three minutes of continuous failure before the pod is removed.
+Beside it in the same pod runs a small **readiness** container (`serve_readiness`, port 8081). Kubernetes asks it, not the web workers, whether the school is up: it checks that the web port accepts connections and Postgres answers. So a school whose workers are all busy is slow, not taken out of service. It takes about three minutes of continuous failure before the pod is removed.
 
-**What that means in practice** (measured Dec 8, 2026, spec 15b, one school loaded at a time on the Dell): a class of **100 athletes plus 20 phones** lifting for an hour got ~74 requests a second answered, with the slowest 5% under about 0.75 s and 10 refusals in 266,486 requests. Django used about 1.6 cores. Before spec 15b the same 3 workers were saturated by a class of 30. The next limit is CPU, and the biggest load is the phones watching the room. Nobody has yet measured how many such classes one Dell carries at the same time.
+**What that means in practice** (spec 15b): before it, a class of 30 kept the server busy. On Dec 8 a class of **100 athletes plus 20 phones** lifted for an hour with 10 refusals in 266,486 requests. On Dec 10 (v0.15.4) three such classes ran at once, one school each, and response times stayed level from one class to three. The numbers are in {doc}`../../../handbook/reference/performance`.
 
 ## Things I passed on
 
@@ -114,6 +114,6 @@ Beside it in the same pod runs a small **readiness** container (`serve_readiness
 - **One server, so no failover.** k3s restarts a crashed container on its own, but if the Dell or the house's internet is down, the site is down.
 - **Only one Traefik per machine.** It holds the ports itself, so an update stops the old one before starting the new one: a few seconds offline.
 - **Two Mosquitto settings files** (local and remote) that say the same thing apart from the screens listener. Change one, change both.
-- **The screens listener is open to read.** Anyone can listen without a login. Since spec 15b it only serves the four topics screens use, and none of them carries an athlete's name or id ({doc}`../../../handbook/reference/mqtt-topics`). Reps are still readable as a sensor id and speeds; logins on this listener are the step if that ever has to be private.
+- **Nothing personal may go on the broker.** Since spec 15b the screens listener only serves the four topics screens use, and none of them carries an athlete's name or id ({doc}`../../../handbook/reference/mqtt-topics`). A new topic has to keep to that.
 
 How each change gets onto the Dell is its own page: {doc}`releases`.

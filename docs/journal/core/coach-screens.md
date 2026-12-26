@@ -32,7 +32,7 @@ Everything a coach touches: signing in, wiring the room together, planning train
 | Coach API calls | a fetch wrapper per screen | **one helper**, and every call to the server lives in one folder | `api/` |
 | Signing in | two forms, one with the demo login typed in | **one empty form**, with a link to the athlete sign-in | `coach/accounts/SignIn.tsx` |
 | A coach's own account | two more tabs | **the menu in the top-left corner** | `ui/AccountMenu.tsx` |
-| Athlete logins (online) | — | **Send login link** inline on the athlete's Roster row | `coach/planning/RosterRow.tsx`, `ui/SendLoginRow.tsx` |
+| Athlete logins (online) | — | **a login link**, sent from the athlete's Roster row | `coach/planning/RosterRow.tsx`, `ui/SendLoginRow.tsx` |
 
 **Where the code lives:** the shell that shows the three states is `react/src/app/CoachWorkspace.tsx`. The screens are in `react/src/coach/`, one folder per part: `planning/` (Design, groups, roster, calendar), `session/` (the live room, the session strip, quick notes), `analytics/` (history, reports, Behind), `room-layout/` and `accounts/`. Until Nov 2026 most of this sat in one 1,000-line `Dashboard.jsx` and a few other big files; the story is on {doc}`../stack/react`.
 
@@ -62,7 +62,7 @@ Grouped by **when**, not by feature:
 |---|---|---|
 | **Planning** | setting up training ahead of time | Design, Groups, Roster, Calendar |
 | **Session** | running the room right now | Room |
-| **Analytics** | reading what happened | Athlete, History, Notes, Reports |
+| **Analytics** | reading what happened | Athlete, History (reports live here since Dec 12), Notes |
 
 - **The state lives in the URL**, so a reload keeps its place, Back works, and a view can be linked.
 - **The rule that held the redesign together: no backend routes change.** It was re-shelving things that already worked, not a rewrite. Only group history (below) was allowed to break that.
@@ -70,10 +70,10 @@ Grouped by **when**, not by feature:
 
 :::{admonition} A real bug this caused
 :class: note
-The first version reset the whole coach app on every state change, because React was told to treat each state as a brand-new component. It looked cosmetic (the sliding indicator jumped instead of animating), but underneath, the room, the athlete list and the movement catalog were refetched every time. The fix was to compare instead of replace. The reasoning is a comment in `App.jsx`, because the "obvious" version is the broken one.
+The first version reset the whole coach app on every state change, because React was told to treat each state as a brand-new component. It looked cosmetic (the sliding indicator jumped instead of animating), but underneath, the room, the athlete list and the movement catalog were refetched every time. The fix was to compare instead of replace. The reasoning is a comment in the code, because the "obvious" version is the broken one.
 :::
 
-**How the merge was settled.** The branch forked on Aug 5 and the trunk kept moving, so `App.jsx` and `Dashboard.jsx` conflicted. The rule: **the redesign wins on shape, the trunk wins on behaviour the redesign never touched**, decided per hunk by asking which side actually *changed* a thing since the fork, not which was newer. So the states, the navbar, the session widget, groups, quick notes and the empty-room panels' removal came from the redesign; live velocity on the session hero and coach-side sensor linking came from the trunk.
+**How the merge was settled.** The branch forked on Aug 5 and the trunk kept moving, so `App.jsx` and `Dashboard.jsx` (the files of the time) conflicted. The rule: **the redesign wins on shape, the trunk wins on behaviour the redesign never touched**, decided per hunk by asking which side actually *changed* a thing since the fork, not which was newer. So the states, the navbar, the session widget, groups, quick notes and the empty-room panels' removal came from the redesign; live velocity on the session hero and coach-side sensor linking came from the trunk.
 
 ## SESSION is always reachable (spec 15, Dec 2026)
 
@@ -94,15 +94,15 @@ The full record of every call, and who made it, is decision record 006 in `specs
 
 ## Rack assignment is a screen, not configuration
 
-A sensor and a tablet are separate identities. The only thing making both "Rack 3" is a coach saying so, for each one. So pairing happens on a setup screen, not in a config file or by guessing.
+A sensor and a tablet are separate identities. They're both "Rack 3" only because someone linked them there. So pairing happens on a setup screen, not in a config file or by guessing. *Since Nov 16* the tablet makes its own rack, and **one rep with the bar** links the sensor ({doc}`rack-screen`).
 
 **That's why a rack showing no data is usually an assignment problem, not a hardware one.** That one sentence saves more debugging than anything else on this page.
 
-There are two places to do it, on purpose: **Room Layout** for setting the room up, and the **rack card in Session** for fixing a rack while you're looking at it. Both call the same route, `PUT /api/racks/node-assignment/` ({doc}`../../handbook/reference/message-contract`), so the same server rules apply.
+There are two places to do it, on purpose: **Room Layout** for setting the room up, and the **rack card in Session** for fixing a rack while you're looking at it. Both go through the same server rules ({doc}`../../handbook/reference/message-contract`).
 
 ## One sign-in path for every coach request
 
-Coach actions are the privileged ones: creating athletes, changing plans, assigning racks. Scattering token handling across screens is how one ends up quietly unauthenticated. **Every signed-in coach request goes through `coach/api.js`.** Adding a coach screen? Import from there; don't write another fetch wrapper.
+Coach actions are the privileged ones: creating athletes, changing plans, assigning racks. Scattering token handling across screens is how one ends up quietly unauthenticated. **Every call to the server lives in `react/src/api/`** (it was `coach/api.js` then). Adding a coach screen? Import from there; don't write another fetch wrapper.
 
 The token is kept in browser storage on purpose, so a refresh doesn't sign a coach out mid-session. During a live demo in front of a room, that matters more than it sounds.
 
@@ -110,13 +110,13 @@ The token is kept in browser storage on purpose, so a refresh doesn't sign a coa
 
 Coach accounts arrived in October. The first screens were written as two more tabs in the old row of eight, and that row no longer existed. And a coach's login isn't training: it isn't planning, a session or analytics.
 
-- **The top-left corner is the account menu.** It says who's signed in and whether they're an administrator, and holds Coaches (administrators only), Change password and Log out.
-- **Coaches and Change password are their own small pages** (`/coach/account/…`) inside the same top bar and navbar, so one press takes you back.
+- **The top-left corner is the account menu.** It says who's signed in and whether they're an administrator, and holds Your account, Roster, Coaches and Export my data (administrators only), Usage and subscription (online) and Sign out.
+- **Coaches and Your account are their own small pages** (`/coach/account/…`) inside the same top bar and navbar, so one press takes you back.
 - **One sign-in form, and it starts empty.** It replaced two, one of which came with the demo username and password already typed in.
 - **Until an installation is claimed, every device sees first-run setup**, rack tablets included. A tablet that has seen a claimed installation remembers that, so it can reopen its screen while the server is unreachable. That memory decides what's drawn and grants nothing.
-- **A temporary password opens one screen.** "Choose your own password" replaces the whole workspace until it's done, and the server enforces the same thing.
-- **Athletes are archived, never deleted.** The athlete leaves the roster and every picker, and their tag is freed; everything they lifted is kept. The server refuses while they're in a running session.
-- **Online, the roster has Send login link** inline, with the warning that the link is personal and the session link is the one that's safe to share ({doc}`remote/access`).
+- **A new coach chooses their own password from the start.** Temporary passwords came first, with a "Choose your own password" screen. Since Dec 24 (spec 17) an administrator sends a one-time login link, or reads out a typed code on a gym box, and nobody ever picks a password for someone else.
+- **An athlete who leaves is deactivated.** They leave the roster and every picker, their login stops, and Reactivate brings all of it back with their groups. Delete for good removes the person and their login, and keeps what they lifted as "Deleted athlete". The server refuses while they're in a running session.
+- **Everything about one athlete is behind one ⋮ menu** on their row: login, sensors, the group being looked at, their account. The row itself only calls for attention when they can't sign in: Send link, with the warning that the link is personal and the session link is the one that's safe to share ({doc}`remote/access`).
 
 ## Planning: template, program, then sessions
 
@@ -150,9 +150,17 @@ that Session’s frozen report in Analytics, even after a Calendar correction.
 
 **Still awkward:** the importer *guesses* which kind a file is from its column names (`detect_sheet_type`). When the guess fails, the error has to describe all three formats. Letting the coach pick the type up front is still to do.
 
+## Mine first (spec 17, Dec 2026)
+
+*Dec 24, 2026.*
+
+**The problem:** every coach saw every group, session and athlete, so in a school with several coaches each one scrolled past everyone else's work to reach their own.
+
+**Where I landed:** each coach's own groups and athletes come first, with a switch between **My groups** and **All groups**. "Mine" is worked out from who coaches each group, never stored. Every group shows who's in charge. It's a filter, not a fence: every coach can still open and change every group.
+
 ## Group history: the one new feature in the redesign
 
-Everything else was rearrangement. This answers the question a coach actually asks, **"who's falling behind?"**, by scoping history to a whole group instead of one athlete. It's built in the browser, on data the server already had.
+Everything else was rearrangement. This answers the question a coach actually asks, **"who's falling behind?"**, by scoping history to a whole group instead of one athlete. It was built in the browser, on data the server already had. *Since Dec 12 (spec 16)* the server works out who is Behind, so every screen gives the same answer.
 
 Filtering by group through the URL was deliberately left unbuilt. It's there if the feature grows; adding it early would have locked in a shape nobody had tested.
 
@@ -167,7 +175,4 @@ Filtering by group through the URL was deliberately left unbuilt. It's there if 
 
 ## What it cost
 
-- **An archived athlete's page can't be opened in Analytics.** Their sets are kept and still appear in every saved report, but the athlete picker doesn't list them.
-- **The coach sign-in card doesn't name the school.** It says "Coach workspace". The athlete sign-in and first-run screens do show it.
-- **Deactivate and Reset password ask in the browser's plain confirm box.** A styled dialog is still to come.
 - **The importer guesses the sheet type.**

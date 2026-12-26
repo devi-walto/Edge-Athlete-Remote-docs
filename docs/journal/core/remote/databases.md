@@ -15,10 +15,10 @@ short version: the app never knows another school exists, and that's on purpose.
 
 | Job | Local install | Remote server | Where it lives |
 |---|---|---|---|
-| The database server | a Postgres container next to the app | **one shared Postgres 15.18** for every school, in the `edge-athlete` namespace | `k8s/db/postgres/` |
+| The database server | a Postgres container next to the app | **one shared Postgres 15.20** for every school, in the `edge-athlete` namespace | `k8s/db/postgres/` |
 | A school's data | the only database there | **its own database** (`school_<short name>`) with **its own login that can open only that one** | made by `eactl new` |
 | How the app finds it | the name `postgres` | **the same name**: each school gets an alias called `postgres` that forwards to the shared one | `k8s/app/base/postgres-alias.yaml` |
-| Safety copies | — | **`pg_dump` snapshots** on the Dell, root only, last 5 per school, none older than 30 days | `eactl backup`, `eactl restore` |
+| Safety copies | — | **signed `pg_dump` snapshots** on the Dell, root only, last 5 per school, none older than 30 days; a locked nightly copy off the server too, once that's set up (v0.18.0) | `eactl backup`, `eactl restore` |
 
 :::{warning}
 **Don't point the app at the shared Postgres by its real name.** `settings.py` asks for `postgres`, on both installs. Online, that's an alias (an ExternalName Service) to `postgres.edge-athlete`. Keep it that way, and the local install and the remote server keep running the same code.
@@ -57,7 +57,7 @@ Postgres is the database *server*, one running program. A *database* is one sepa
 
 ## Moving between a local install and the remote server
 
-*Decided, not built.* Nothing needs it until a program runs both.
+*The merge is decided, not built.* Nothing needs it until a program runs both. What is built (v0.19.0): a school's **complete copy** from Export my data can be loaded into an empty school, on either kind of install ({doc}`../../../handbook/guides/remote-server`).
 
 **The first move is a copy.** Both sides have the same tables, and each holds exactly one program, so a plain dump and restore moves it. The new side is empty, and IDs, timestamps and history arrive unchanged. Both sides must be on the same schema version. Upgrade first, then copy.
 

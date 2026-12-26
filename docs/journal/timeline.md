@@ -2,7 +2,7 @@
 
 The order things actually happened in, including the parts that changed course, and who did what.
 
-Where the rest of the Journal explains *why* a decision was made, this explains *when*, and what it displaced. There are two halves: **the local install** (June to August 2026, Phases 1–18 and the merge) and **the remote work** (September 17 to November 11, my directed study).
+Where the rest of the Journal explains *why* a decision was made, this explains *when*, and what it displaced. There are two halves: **the local install** (June to August 2026, Phases 1–18 and the merge) and **the remote work** (from September 17; the part up to November 11 was my directed study).
 
 ## Two numbering systems, both real
 
@@ -45,7 +45,7 @@ the gate moved with it.
 | 5 · Group/block/session hierarchy, catalog, maxes | unassigned | ✅ built, then **rebuilt** by the merge |
 | 6 · CSV import pipeline | unassigned | ✅ built, then **rebuilt** by the merge |
 | 7 · Session status, roster, makeup flow | unassigned | ✅ built |
-| 8 · Wire insights generation | unassigned | ⛔ **still a stub** |
+| 8 · Wire insights generation | unassigned | ⚠️ not as written: the room display shows a few headline facts, worked out live |
 
 Phases 5–8 were inserted mid-project, after the planning layer turned out to be
 necessary earlier than the plan assumed. They went into the spec without an owner,
@@ -56,13 +56,13 @@ which is visible in how they were later absorbed and rewritten.
 | Phase | Owner | State |
 |---|---|---|
 | 9 · Django broadcast publisher | Derrilon | ✅ built, later folded into one backbone |
-| 10 · Rack screen PWA shell | Braydon | ✅ built — **frozen** |
+| 10 · Rack screen PWA shell | Braydon | ✅ built — **frozen** until Aug 10 |
 
 ### Sprint 4 — First vertical slice, and the handoff
 
 | Phase | Owner | State |
 |---|---|---|
-| 11 · Rack screen end-to-end | Braydon | ✅ built — **frozen** |
+| 11 · Rack screen end-to-end | Braydon | ✅ built — **frozen** until Aug 10 |
 | **The merge (P0–P15)** | **Devin** | ✅ complete |
 | 12 · Team dashboard kiosk | Devin | ✅ built, reworked by the merge |
 | 13 · Real ESP32 firmware v1 | Derrilon | ⚠️ never landed here. **Rebuilt in October** as firmware 2.x (ESP32-C6 + BNO085), see the remote work below |
@@ -72,7 +72,7 @@ which is visible in how they were later absorbed and rewritten.
 | Phase | Owner | State |
 |---|---|---|
 | 14 · Coach tablet | Braydon | ⚠️ built, **but not as written** — delivered by the merge instead |
-| 15 · Fatigue scaffold | Carl | ⛔ not built, deliberately still a stub |
+| 15 · Fatigue scaffold | Carl | ⛔ not built |
 | 16 · Security hardening | whole team | ⚠️ partial: its premise was overturned by the merge. **Finished for the remote server** by remote specs 01–05 and 14 |
 | 17 · Firmware hardening & mounts | Derrilon | ⛔ not built |
 | 18 · Full integration test & demo prep | whole team | ⛔ not done |
@@ -144,6 +144,9 @@ Each sprint is one weekly report.
 | v0.8.1 | Nov 4 | The room display stays signed in online, and phantom lifters (PR #16). A planned exception to the lock |
 | v0.8.2 | Nov 4 | Sensor setup v2 after watching a real athlete set one up, taking over a sensor, and release pages (PR #17) |
 | *firmware 2.3.4, 2.3.5* | Nov 4–5 | Wi-Fi joins at full transmit power; a filled-in school code waits for Next (PR #18, firmware only, no app release) |
+| v0.8.3 | Nov 9 | Guest seats for the live demo (PR #20) |
+
+Versions after the study are under "Since the study" below.
 
 ### After the sprints
 
@@ -152,21 +155,48 @@ Each sprint is one weekly report.
 - **Nov 5–6:** these docs, rewritten as a journal and reorganised into Handbook and Journal.
 - **Nov 12–16:** shared racks online (spec 10): a school's common login for rack tablets and TVs, racks that make and name themselves, a sensor linked by one rep, Clear and Remove in place of Release, and the local install moved onto the same flow. The numbered slots and the WT901 Bluetooth sensor were removed. ({doc}`core/rack-screen`, {doc}`core/remote/access`)
 
+## Since the study: Nov 12 on
+
+From v0.13.0 on, a version's middle number is its spec's number.
+
+| Version | Tagged | What it brought |
+|---|---|---|
+| v0.9.0 | Nov 16 | The athlete's own pages (Home, past sessions, progress, account) and the shared design rules (PRs #21, #22) |
+| v0.10.0 | Nov 18 | Racks that make themselves, the common login, and the front end moved to TypeScript (PRs #23–25) |
+| v0.11.0, v0.11.1 | Nov 20–21 | Which reps count, movements done each side, adjusting a set, Back to set (PRs #27, #28) |
+| v0.12.0 | Nov 23 | Several sensors per athlete: one live, the rest on standby (PR #29) |
+| v0.13.0, v0.13.1 | Dec 5 | School usage and subscriptions; login links by email (PRs #30, #32, merged Nov 27 and 29) |
+| v0.14.0 | Dec 5 | Planning: Design, Groups, Roster and Calendar, with shared and joined sessions (PR #33) |
+| v0.15.0 | Dec 7 | Session: always open, the Quick Training Session, one card per rack (PR #36) |
+| v0.15.1 – v0.15.4 | Dec 8–10 | Speed for full classes, and security fixes (PRs #37–41) |
+| v0.15.5 | Dec 11 | HTTPS only: port 80 redirects (PR #43) |
+| v0.16.0 | Dec 12 | Analytics: History with reports, Behind worked out on the server, each lift's own speed, the new report PDF, notes as a list (PR #45) |
+| v0.16.1 | Dec 22 | The usage page, and what a finished session's link opens (PRs #46, #48) |
+| v0.16.2 | Dec 23 | Three plans with add-on packs, trial bonuses, one request form (PR #49) |
+| v0.17.0 | Dec 24 | Each coach's own groups first, who's in charge of each group, and login links for coaches (PR #50) |
+| v0.18.0 | Dec 25 | Nightly locked copies off the server, restores that are tested, a one-command server set-up (PR #51) |
+| v0.18.1 | Dec 26 | Administrators' order, and a reset for every coach login after a break-in (PR #52) |
+| v0.18.2 | Dec 26 | Security fixes, signed copies, a daily cap on wrong passwords (PR #54) |
+| v0.19.0 | Dec 26 | Export my data, loading it into an empty school, and compressed app files (PR #55) |
+| v0.20.0 | Dec 26 | Pausing a school, and its own name on its sign-in card (PR #56) |
+
+A tagged version reaches the schools once `main` does ({doc}`core/remote/releases`).
+
+- **Dec 10:** three classes of 100 lifting at once, one school each, on the one Dell. Response times stayed level from one class to three ({doc}`../handbook/reference/performance`).
+- **Dec 26:** browser tests (spec 26, PR #53): one command presses the app's real buttons, at phone and tablet size ({doc}`stack/github-actions`).
+
 ## Where it actually stands
 
 **Built and running, local:** the data layer, the REST API, the real-time backbone, the rack screen, the room display, the coach tools, spreadsheet import, reports, and base station provisioning.
 
-**Built and running, remote:** k3s on the Dell with public HTTPS, a database per school, CI/CD with the demo school first, coach and athlete logins, login links, session links and virtual racks, sensors set up from a phone, each with its own token, and a common login for shared rack tablets.
+**Built and running, remote:** k3s on the Dell with public HTTPS, a database per school, CI/CD with the demo school first, coach and athlete logins, login links, session links and virtual racks, sensors set up from a phone, each with its own token, a common login for shared rack tablets, and usage and subscriptions.
 
 **Still outstanding:**
 
-- **Phase 8:** insights generation is still a stub returning nothing.
-- **Phase 15:** fatigue detection has an interface and a call site, and returns a stub value on purpose.
+- **Phase 15:** fatigue detection isn't built. Each rep still gets its green, yellow or red.
 - **Phase 17:** sensor mounts and firmware hardening (battery, an enclosure).
-- **Phase 18:** no full integration test pass.
-- **The local install's broker still allows anonymous connections.** Accepted on a closed network; online, only a sensor with its token can publish.
-- **Decided, not built:** extra reps past the prescription not counting (spec 09), moving a program between a local install and the remote server (copy, then add-only merges).
-- **Leftover code to remove:** MQTT messages nothing listens to ({doc}`../handbook/reference/mqtt-topics`).
+- **Phase 18:** no full integration test pass. The browser tests cover the main flows, with simulated sensors.
+- **Decided, not built:** merging a program's data between a local install and the remote server. Loading a school's export into an empty one is built (v0.19.0).
 
 ## Who built what
 
@@ -177,7 +207,7 @@ commits. The **co-author trailers** are the real collaboration record, and they 
 counted separately below.
 :::
 
-**160 commits on `main`, from 2026-06-20 to 2026-08-07.**
+**160 commits on `main`, from 2026-06-20 to 2026-08-07** (the team's part, before the remote work).
 
 ### By commit authorship
 
@@ -225,5 +255,5 @@ publisher — the two halves of the live data path.
 
 Phases 5–8 were written without an owner and absorbed during the merge, so a meaningful
 amount of the planning layer has no single name against it. The firmware phases were
-assigned but never landed here, so the sensor code that exists lives outside this
-repository.
+assigned but never landed here; the firmware in `esp32/` was written in October, during the
+remote work.

@@ -13,8 +13,8 @@
 /dashboard         the wall display
 /coach/planning    the coach's workspace (also /session, /analytics)
 /coach/setup       the room layout
-/rack/setup        a tablet waiting to be assigned
-/athlete           an online athlete's sign-in and overview   (remote)
+/rack/setup        a tablet making its own rack
+/athlete           an online athlete's sign-in and own pages  (remote)
 /session/{id}      the session link: the athlete's own rack    (remote)
 /login-link        setting a login from a coach's link         (remote)
 ```
@@ -46,4 +46,4 @@ A screen that exists on both installs is **one screen**, with the online-only pa
 
 **What it cost.** Many days of build time across eleven phases, and spec 10 (rack setup) and spec 11 (the rack screen) waited behind it, paused part-way.
 
-**Still awkward.** Two old pages (the local Room Layout page and the old Bluetooth setup page) are still over the line limit and are named on the guards, because spec 10 Phase 5 deletes them. The proof that nothing changed was automatic (the same words, routes and styles as before, and the same tests) plus walks of the app; no before-and-after screenshots were ever taken.
+**Still awkward.** Two old pages (the local Room Layout page and the old Bluetooth setup page) stayed over the line limit until spec 10 deleted them. The proof that nothing changed was automatic (the same words, routes and styles as before, and the same tests) plus walks of the app; no before-and-after screenshots were ever taken.

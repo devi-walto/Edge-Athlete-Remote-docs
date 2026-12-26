@@ -82,15 +82,37 @@ scrambled copy of it is stored.
 ### Adding the other coaches
 
 Open the menu in the top-left corner and choose **Coaches** (administrators only).
-**Add coach** asks for a username and shows a **temporary password once**. Give both to
-the coach. The first time they sign in they must choose their own password, and the
-server answers nothing else for them until they do.
+**Add coach** asks for the coach's name and shows a **login code once**, like `K7QM-4TXP`.
+Read it out or pass it to that coach alone (not in a group chat: whoever enters it becomes a
+coach). On the sign-in screen they press **Have a login code?**, type it, and choose their
+own username and password. The code works once and stops after 24 hours; until it is used
+the coach shows as **Invited**, with **Cancel invitation**.
 
-From the same page an administrator can reset a forgotten password (another temporary
-one), deactivate a coach who has left, and make another coach an administrator. A
-coach is deactivated, never deleted, so their name stays on what they made.
+This is a base station's way. A school online sends a **login link** instead, copied or
+emailed; each installation accepts only its own kind.
 
-### Three commands that only work on the machine
+A coach who forgot their password gets a code too: **Reset password** on their row. It
+keeps the same login (their groups and training blocks stay theirs), and their old password
+keeps working until they use the code. A code stops working if the administrator who made it is
+deactivated or loses the role, and you can stop an invitation yourself with **Cancel
+invitation** (the back arrow). From the same page an administrator can deactivate a
+coach who has left. A coach is deactivated, never
+deleted, so their name stays on what they made.
+
+### The founding administrator
+
+Any administrator can make another coach one. But nobody can change a login that was an
+administrator before they were: not make or remove it as administrator, deactivate it, reset it or change its email.
+What counts is the first time a login ever became an administrator; losing it and getting it back
+changes nothing. So a newer login that gets stolen can't lock an older one out. **Coaches** never says
+who came first: every administrator reads **Admin**, and a press that isn't allowed says "You can't
+change this login. Your account hasn't been an administrator as long as theirs."
+
+Whoever claimed the base station came first: its **founding administrator**. Only the commands
+below say who that is. An administrator's own password isn't reset from **Coaches** on a base
+station; it takes the machine (below).
+
+### Commands that only work on the machine
 
 Anything an administrator cannot do from the website takes access to the box, on
 purpose.
@@ -98,18 +120,48 @@ purpose.
 | Situation | Command |
 |---|---|
 | A brand-new base station needs its first administrator | `docker compose exec django python manage.py setup_code` |
+| Who is the founding administrator, and who was an administrator before whom? | `docker compose exec django python manage.py founding_admin` |
+| Someone else should be the founding administrator (first, before every other), or none is recorded | `docker compose exec django python manage.py founding_admin --set <username>` |
+| The founding administrator is locked out | `docker compose exec django python manage.py founding_admin --recover` (prints a code to read out to them) |
+| **Someone broke into a coach's login** | `docker compose exec django python manage.py reset_coach_logins` (steps below) |
+| Another administrator forgot their password | `docker compose exec django python manage.py changepassword <username>` |
 | **An upgraded base station has coaches but no administrator** | `docker compose exec django python manage.py make_admin <username>` |
-| The only administrator forgot their password | `docker compose exec django python manage.py changepassword <username>` |
+| The only administrator forgot their password, or shows **Needs a reset** with no other administrator to give them a code | `docker compose exec django python manage.py changepassword <username>` (an online school: `eactl shell "Name"`, then `python manage.py changepassword <username>`) |
 
 `make_admin` promotes a login that already exists; it never creates one or touches a
 password. It refuses a deactivated login unless you add `--reactivate`. **Coaches**
 appears in that coach's menu the next time they reload the workspace.
+
+**If someone broke into a coach's or administrator's login**, do these in order:
+
+1. Check who the founding administrator is with `founding_admin`, and have them beside you or on the phone.
+2. Run `reset_coach_logins`. Every coach is signed out and no old password works. It asks for a
+   reason and a phrase typed back, then prints a report and a code for the founding administrator.
+3. Read the report with them: is every administrator real, and was every new login asked for?
+4. They press **Have a login code?** on the sign-in screen, choose a password, and open **Coaches**.
+5. They remove whoever shouldn't be there, then give the others a reset code one at a time. Another
+   administrator's takes `changepassword` on the machine, which also signs their devices out.
+6. If the Wi-Fi password may be known too, change it on **Room Layout**.
+
+Putting back a database copy from before this brings the old passwords back: run it again after.
 
 :::{note}
 **Upgrading a base station that is already in use.** Updating keeps every existing
 coach login and its password, and nobody is asked for a setup code. If the login you
 have been using was the demo one, it is already an administrator. If nobody sees
 **Coaches** in their menu after the update, run `make_admin` for whoever should.
+
+The update to v0.18.1 records the founding administrator: whoever claimed the base station. If it
+can't tell who that was, it records nobody and prints so; run `founding_admin --set <username>`. The
+other administrators are put in order by when their logins were made, the only date there is. If
+that's wrong, run `--set` for each of them, the newest first and the founding administrator last.
+
+A coach who had been given a temporary password and never changed it can't sign in with it
+after the update that brought login codes (v0.17.0): it is switched off, because someone else knows it.
+Their row on **Coaches** says **Needs a reset**; press **Reset password** and give them the
+code. Their login, groups and blocks are unchanged. **This includes administrators:** if the only
+administrator was still on a temporary password, nobody can open Coaches afterwards; run
+`changepassword` for them on the machine (table above).
 :::
 
 ## The short commands
@@ -133,7 +185,7 @@ from the freshly built images. `ea-reset-hard` adds `-v` to the compose down, so
 the postgres volume is deleted too and the demo data is re-seeded — which means
 re-assigning any NFC wristbands afterwards (the seeder does not set them).
 
-Rack screens get their own smaller set — `ea-update`, `ea-restart`, `ea-kiosk-log`.
+Rack screens get their own smaller set — `ea-update`, `ea-restart`, `ea-rotate-left` (or `right`, `normal`, `inverted`), `ea-kiosk-log`, `ea-kiosk-exit`.
 Same names, different device, different behaviour. See {doc}`../../journal/core/local/base-station`.
 
 ## On a monitor
@@ -194,8 +246,9 @@ network, so services reach each other by name (e.g. `postgres`, `mosquitto`).
 |---|---|---|
 | `postgres` | 5432 (internal) | PostgreSQL database — the single source of durable data. Only set-level data is ever written here. |
 | `mosquitto` | 1883 (MQTT), 9001 (MQTT-over-WebSockets) | The message broker. Nodes + Django use 1883; browsers connect directly to 9001. |
-| `django` | 8000 (internal) | The web/REST server (sync `runserver`). Handles all `/api/` and `/admin/` requests. |
+| `django` | 8000 (internal) | The web/REST server (Gunicorn). Handles all `/api/` and `/admin/` requests, and applies database migrations before it starts. |
 | `mqtt-listener` | — | The ONE MQTT subscriber process. Listens to node pulse topics and updates node health. |
+| `monitoring-publisher` | — | Tells the screens to fetch again: it reads the changes Django saved and publishes one short live message for each. |
 | `react` | 80 (internal) | Builds the front-end to static files and serves them via its own Nginx. |
 | `nginx` | 80 (published) | The front door. Routes `/api/`, `/admin/`, `/static/*` to Django and everything else to React. |
 | `seed` | — | **On demand only.** Fills an empty database with a demo gym. Profile-gated, so `docker compose up` never starts it. See **Seeding demo data** (in Reference, below). |
@@ -258,8 +311,8 @@ docker compose logs -f django
 docker compose logs -f mqtt-listener
 ```
 
-First boot builds the Django and React images and runs database migrations
-automatically (via the Dockerfile / listener command). The app is reachable at
+First boot builds the Django and React images. The `django` container runs the
+database migrations before it starts serving. The app is reachable at
 `http://<pi-ip>/` (or `http://localhost/` on the dev host).
 :::
 
@@ -272,9 +325,10 @@ login, so `/coach` cannot even be signed into. One command fills it:
 docker compose run --rm seed
 ```
 
-That gives you a live training day ("Thursday — Lower + Push"), four athletes,
-the plan they train, recorded reference maxes, two already-finished sets, and the
-demo coach login (`coach` / `coachpass`).
+That gives you a running Training Session ("Demo session — Lower + Push"), a Training
+Group of four athletes ("Demo Squad"), the plan they train, recorded reference maxes,
+a few already-finished sets, a simulated sensor on rack 1, and the demo coach login
+(`coach` / `coachpass`).
 
 **That login has a public password, so it is for development only.** Normal start-up
 never creates it, and the command that does refuses to run unless `DEBUG` is on. The
@@ -286,16 +340,14 @@ setup code instead (see "Claim it" above).
 Compose *profile*, which means the service does not exist unless you name it —
 demo data can never appear on its own at boot.
 
-Running it again is safe. The seeder converges instead of piling up: it closes
-whatever day was left open, reuses the group's existing plan rather than
-deploying a second one, and matches its own rows by name. Two runs leave exactly
-**one** open session, which is the rule the whole app depends on (canon D18).
+Running it again is safe. The seeder converges instead of piling up: it reuses its own
+group, plan and session rather than making a second one. It never ends a session it
+didn't make: if a real one is running, it stops and says so. It also stops if a real
+athlete already has one of its names.
 
-> ⚠️ **`--reset` is not passed, on purpose.** The seeder's reset flag deletes the
-> rows it thinks are its own, but it matches them **by name** — on a real base
-> station that would take out a group genuinely called "Varsity", plus any athlete
-> sharing a name with the demo four, and their sets with them. On a laptop, where
-> that is fine, ask for it explicitly:
+> **`--reset` starts the demo over.** It removes only the seeder's own rows (the athletes
+> marked as simulated, and the demo-only group, plan and session names), then builds them
+> again:
 >
 > ```bash
 > docker compose run --rm seed python manage.py seed_active_session --reset
@@ -350,8 +402,8 @@ docker compose run --rm simulator python manage.py simulate_node --node-id rack_
 > The gate reads the database directly rather than calling
 > `GET /api/sessions/active/status/`. It is a management command, so it is
 > already inside the ORM — the HTTP route would be the same rows with a web
-> server and a base URL in the way. It reuses `active_session()` for "which day
-> is live", so it can never disagree with the screens about that (canon D18).
+> server and a base URL in the way. It reuses `active_session()` for "which session
+> is live", so it can never disagree with the screens about that.
 :::
 
 :::{dropdown} Database migrations and rollback
@@ -373,17 +425,20 @@ migrations (add/drop a table or column) roll back cleanly. The one thing to
 watch: a **data** migration (one that moves or backfills rows, `RunPython`) only
 reverses if someone wrote its reverse step — otherwise it's one-way.
 
-**There are six data migrations.** Four restore or safely discard generated data;
-`0018` and `0019` deliberately cannot reconstruct cleared legacy mappings:
+**More than twenty of them move data.** Each file says at its top what it moves and why. To
+list them:
 
-| | What it moves | Reverse |
+```bash
+grep -l RunPython django/event_handler/migrations/*.py
+```
+
+They come in three kinds:
+
+| Kind | Examples | Going back |
 |---|---|---|
-| `0005` | Text exercise names → catalog links | Writes the names back |
-| `0009` | Seeds the starter movement catalog | Deletes exactly the rows it added |
-| `0013` | Backfills "last edited" from "created" | `noop` — rolling back drops the column anyway |
-| `0015` | Each group's single coach → the staff table | Puts the head coach back |
-| `0018` | Clears duplicate rack-node mappings before adding uniqueness | Leaves current explicit mappings intact; cleared legacy mappings must be restored from a pre-migration database backup and reselected at each rack |
-| `0019` | Clears MQTT-unsafe assigned node IDs before adding its constraint | Leaves current explicit mappings intact; cleared legacy mappings must be restored from backup and reselected after correcting the node ID |
+| Moves something and can put it back | `0005` (typed movement names → the catalog), `0015` (one coach per group → several), `0038` (which reps count), `0053` (one name → first and last), `0062` (one block of notes → separate notes) | The old form is written back |
+| Fills in a new column | `0013` (last edited), `0031` (rack names), `0065` (the founding administrator) | Nothing to do: rolling back drops the column |
+| Clears something for good | `0018` and `0019` (doubled or unsafe sensor links), `0022` (doubled rack screens), `0033` (retired Bluetooth sensors), `0064` (temporary passwords) | Not restored. Use a database copy from before, or set it up again |
 
 Anything you add from here needs the same treatment — see
 {doc}`database-changes`, which is the full
@@ -404,7 +459,8 @@ guide to changing this schema safely.
 
 :::{dropdown} MQTT test commands
 
-The broker allows anonymous connections through Sprint 3, so these work with no auth.
+Run these on the base station itself. The WebSockets door (9001) only lets screens listen, never publish. Online is different: see
+{doc}`../../journal/stack/mosquitto`.
 
 ```bash
 # Watch every Edge Athlete topic (run in its own terminal)
@@ -452,17 +508,16 @@ sudo docker compose logs django --tail 50
 ```
 
 **The demo runs, but no reps arrive**
-A node that has not registered is rejected, and the rejection is quiet. `ea-sim`
-registers its node on startup; anything older did not. Check the simulator is actually
-saying something:
+Check the simulator is actually saying something:
 
 ```bash
 ea-sim-log
 ```
 
-Then confirm the node shows up unassigned on the coach admin page and link it to a
-rack. A sensor publishing into a rack it was never linked to looks perfectly healthy
-in its own log.
+A sensor shows up by itself on its first pulse. Confirm it's listed under **Sensors** in
+**Room Layout** and linked to the rack you're looking at. A sensor linked to no rack looks
+perfectly healthy in its own log. The simulator also sends no reps until a set is open at its
+rack (see **Running a demo with no hardware**).
 
 **A rebuild "succeeded" but behaviour did not change**
 Two separate traps, both silent:
@@ -498,9 +553,9 @@ one. This difference is a real cause of "it only breaks in the gym", not a coinc
 — {doc}`../../journal/core/rack-screen` has the full reasoning.
 
 **The wall display sits on stale numbers**
-It refetches when the server announces a change, and backs that up with a poll every
-twenty seconds. If it is stuck for longer than that, the browser lost the broker
-rather than the data being wrong. Reload it.
+It refetches when the server announces a change. It also checks on its own: every 90
+seconds while it's connected to the live messages, every 20 while it isn't. If it's stuck for
+longer than that, reload it.
 :::
 
 :::{dropdown} Install reference: paths, service, first-boot flags
@@ -650,7 +705,8 @@ cd /srv/edge-athlete/Edge-Athlete && docker compose --profile demo up -d simulat
 
 ### Quick checks if something's off
 
-All seven containers up:
+All seven containers up (`postgres`, `mosquitto`, `django`, `mqtt-listener`,
+`monitoring-publisher`, `react`, `nginx`):
 
 ```bash
 cd /srv/edge-athlete/Edge-Athlete && docker compose ps

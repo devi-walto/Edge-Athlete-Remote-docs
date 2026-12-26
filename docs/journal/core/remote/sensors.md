@@ -72,13 +72,19 @@ v0.8.2 and firmware 2.3.5:
 - **Two codes, named the same everywhere:** a *school code* and a *sensor code*, asked for in that order. The athlete's page shows them in that same order.
 - **Big green-bar steps:** "Step 2 of 3 · School code", not small grey numbers.
 - **Code boxes that catch typos:** 8 boxes with the dash built in, and a letter the codes never use turns amber as it's typed.
-- **Takeover:** a sensor linked to someone else can be made yours, but only with the sensor in your hand and an explicit "Make it mine". The old owner keeps their history.
+- **Takeover:** a sensor linked to someone else can be made yours from its own setup page, with an explicit "Make it mine". The old owner keeps their history.
 
 Then the Wi-Fi kept saying wrong password when the password was right. I tried pinning the setup network to one channel (2.3.1), then moving channels when the athlete picked a network (2.3.2). Neither fixed it, and the second one closed the phone's setup page.
 
 The real cause: setup turned the radio down to a whisper (8.5 dBm) for the phone sitting next to it. That one setting covers the whole radio, so the router could barely hear the sensor and turned it away mid sign-in. The fix was full power on every join (2.3.4), and up to 3 quiet tries before showing an error.
 
 It taught me to think outside the error. I knew the connection worked days before, so the error message couldn't be the whole story.
+
+## Since then: several sensors, one live
+
+*Nov 23, 2026 · spec 12 · v0.12.0*
+
+An athlete can own more than one sensor. **One is live** and the rest are on **standby**. **Swap** puts a new sensor in an old one's place, and **Remove** lets one go. A school can own sensors too, for its shared racks (spec 10).
 
 ## Things I passed on
 
@@ -89,6 +95,6 @@ It taught me to think outside the error. I knew the connection worked days befor
 
 ## What it cost
 
-- Each sensor's token lives in its flash. Anyone holding the sensor could pull it out, which is exactly why each sensor has its own, and it unlocks nothing else.
+- Every sensor needs a token of its own, so there's one more thing to make and to cancel. In return, one sensor's token unlocks nothing else.
 - The setup page can't have a padlock, since the sensor serves it on its own little network. That's why it only ever asks for codes, never a password.
 - The ESP32-C6 is 2.4 GHz only. A 5 GHz-only home network can't be joined, and the page says so.

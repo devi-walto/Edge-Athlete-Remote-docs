@@ -51,7 +51,7 @@ It has one real merit: the data never leaves the coach's hardware. For a video-c
 The things that do behave differently online all go through `is_hosted()`:
 
 - rack routes need a signed-in athlete instead of being open ({doc}`access`);
-- the sign-in limit counts wrong tries in Django instead of nginx;
+- the sign-in limits count wrong tries in Django instead of nginx;
 - a remote server refuses to start with `DEBUG` on or with no allowed hosts, and trusts form posts only from `https://` plus those hosts (`remote_settings()` in `deployment_mode.py`).
 
 | Shape | Server lives | Devices join | Internet | Status |

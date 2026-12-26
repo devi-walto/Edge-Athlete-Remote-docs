@@ -39,7 +39,7 @@ The same app, reachable from anywhere. A coach runs a session over a video call,
 : Login links, session links, and how the server tells a coach from an athlete.
 
 **{doc}`virtual-racks`**
-: How a remote athlete gets a rack of their own, and the shared-rack login that's decided but not built.
+: How a remote athlete gets a rack of their own.
 
 **{doc}`sensors`**
 : An athlete's own sensor, set up from their phone, sending reps safely over the internet.

@@ -9,7 +9,7 @@ How to do a specific thing.
 : The remote server: add a school, ship or roll back a release, back up and restore, run a demo, and set up a new server from scratch.
 
 **{doc}`rack-screen`**
-: The tablet at each rack: install it, turn it portrait, and wire up its Bluetooth sensor and NFC wristband reader. A screen is a client; it runs no server.
+: The tablet at each rack: install it, turn it portrait, link its sensor, and set up the NFC wristband reader. A screen is a client; it runs no server.
 
 **{doc}`database-changes`**
 : Changing the database: the handful of commands, and the traps in the cases that aren't just "add a field".

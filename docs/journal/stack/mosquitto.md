@@ -29,9 +29,9 @@ And Django announces changes back out, so screens refetch:
 django ──► monitoring-publisher ──► mosquitto ──► room display + coach's live room
 ```
 
-**Where it lives.** **Local:** container `edgeathlete-mosquitto`, two listeners on the same broker: **1883** for sensors and Django, **9001** for browsers (the same MQTT over WebSockets). Config in `mosquitto/mosquitto.conf`. **Remote:** `eclipse-mosquitto:2.0.22`, one per school, with three listeners: 1883 for Django and the workers (inside the cluster only), 9001 for screens (`/mqtt`, listen only) and 9002 for sensors (`/sensors`, a token each, through the dynamic security plugin). Config in `k8s/app/base/mosquitto-remote.conf`.
+**Where it lives.** **Local:** container `edgeathlete-mosquitto`, two listeners on the same broker: **1883** for sensors and Django, **9001** for browsers (the same MQTT over WebSockets). Config in `mosquitto/mosquitto.conf`. **Remote:** `eclipse-mosquitto:2.0.23`, one per school, with three listeners: 1883 for Django and the workers (inside the cluster only), 9001 for screens (`/mqtt`, listen only) and 9002 for sensors (`/sensors`, a token each, through the dynamic security plugin). Config in `k8s/app/base/mosquitto-remote.conf`.
 
-**Worth knowing.** ⚠️ On a local install it allows anonymous connections: anything on the gym's Wi-Fi can publish. That's a known, accepted gap on a closed network. Online, nobody but a sensor with its token can publish anything.
+**Worth knowing.** On a local install the gym's own Wi-Fi is the lock. Online, only a sensor with its token can publish.
 
 ⚠️ The listen-only rules file must be readable by the broker's own user. v0.5.0 took the demo school's live updates down because it was root-only; Docker on a Mac doesn't enforce file permissions, so test it on real Linux.
 

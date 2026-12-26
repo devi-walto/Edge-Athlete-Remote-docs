@@ -4,13 +4,14 @@ design rules that keep busy routes flat, and how to measure. Written for spec 15
 Phase 6.
 
 Sources: specs/later/15b-backend-scale-and-security/01-baseline.md (before),
-06-baseline-after.md (after), 06-results.md (the Demo U hours), 02-scale-findings.md,
+06-baseline-after.md (after), 06-results.md and 07-results.md (the class load tests),
+02-scale-findings.md,
 the Phase 4 lane reports, loadtest/README.md, and the query-count tests themselves.
 -->
 
 # Performance at scale
 
-What one school's server can carry, what keeps the busy routes cheap, the query budgets the tests pin, and how to measure. The numbers come from spec 15b (v0.15.1).
+What one school's server can carry, what keeps the busy routes cheap, the query budgets the tests pin, and how to measure. The numbers come from spec 15b (v0.15.1 to v0.15.4).
 
 ## What one school's server is
 
@@ -18,14 +19,14 @@ On a remote server each school gets its own set of small programs (pods), and ev
 
 | Part | What it does | How many |
 |---|---|---|
-| **django** web container | Answers every API request. Gunicorn with **3 sync workers**: 3 requests at once, the rest wait in line. A request stuck for 60 s gets its worker replaced | 1 per school |
+| **django** web container | Answers every API request. Gunicorn with **3 workers of 4 threads each**: up to 12 requests at once, the rest wait in line. One database query may run for 30 s at most, and wait 10 s for a lock | 1 per school |
 | **readiness** container | In the same pod. Tells Kubernetes the school is up by checking the web port accepts connections and Postgres answers. It runs outside the web workers, so a busy school isn't taken out of service by its own health check. 12 misses in a row (about 3 minutes) before the pod leaves service | 1 per school |
-| **listener** | Hears sensors on the broker and turns them into reps | 1 per school |
+| **listener** | Hears each sensor's heartbeat on the broker and keeps what's known about it up to date. Reps go straight from the broker to the rack's screen, which saves them | 1 per school |
 | **publisher** | Sends "the room changed" to screens, and runs the daily clean-up | 1 per school |
 | **broker** | Mosquitto: the screens door, the sensors door, the programs door | 1 per school |
 | **Postgres** | One database and login per school, in one shared server | 1 for the whole server |
 
-**What that means in plain words:** a school can only work on 3 requests at a time. A request that takes 0.4 s holds one of three workers for 0.4 s. So a slow route doesn't just make its own screen wait: it makes everyone queue behind it. That is why the budgets below care about the routes every screen calls every few seconds, and why the screens must never pile on when the server is slow.
+**What that means in plain words:** a school works on up to 12 requests at a time, and they share three workers. So a slow route doesn't just make its own screen wait: it slows everyone beside it. That is why the budgets below care about the routes every screen calls every few seconds, and why the screens must never pile on when the server is slow.
 
 Memory limits: the web container 768 Mi, the readiness container 96 Mi. There are no CPU limits per school, on purpose.
 
@@ -41,7 +42,7 @@ None of the busy routes may grow with the class. These are the rules that keep i
 | **At most one room-change message a second** | The publisher sends one message carrying the newest change, then waits a second, however many changes arrive | `publish_monitoring_events.py`, `realtime/broadcast/publisher.py` |
 | **Screens never stack a fetch** | A screen has at most one room request in flight, starts at most one a second on the coach's screen (one every 2.5 s on the wall and the phones watching it, spec 15b step 7.3), skips older changes, and fetches nothing while hidden. It catches up once when shown again | `react/src/live/useLiveRoomState.ts` |
 | **The rack controller backs off** | Heartbeats never overlap. An idle watcher or a screen trying to take a rack back waits 2, 4, then 8 s (with some randomness). Only a screen watching a live set polls every 750 ms | `react/src/live/useRackController.ts` |
-| **Lease 30 s** | A rack tablet holds its rack for 30 s per heartbeat, so a short slowdown doesn't make racks go read-only | `views.py` (`CONTROLLER_LEASE`) |
+| **Lease 45 s** | A rack tablet checks in every 10 s and holds its rack for 45 s each time, so a short slowdown doesn't make racks go read-only | `views.py` (`CONTROLLER_LEASE`) |
 | **The check-in poll is light** | Rack tablets poll a names-and-status list (`/api/sessions/active/check-in-list/`) and the running session's id, not the full active-session reply with plans and maxes | `views.py` |
 | **The sign-in check is remembered 60 s** | Each worker remembers the school's subscription row and paused accounts for up to 60 s. Roles, passwords and device sign-outs are always checked | `authentication.py`, `services/subscription_limits.py` |
 
@@ -59,8 +60,8 @@ Each of these tests counts the queries a route makes and fails if it grows. "Fla
 | `GET /api/sessions/active/check-in-list/` | exactly 10, still 10 after 50 more sets | `test_check_in_reads.py` |
 | `GET /api/sessions/active/id/` | exactly 2 | `test_check_in_reads.py` |
 | One rep (rack state update) | ≤ 17, and none of the plan's tables | `test_stored_count_rule.py` (`test_a_rep_update_reads_the_rule_not_the_plan`) |
-| Any signed-in request's sign-in check (`/api/auth/me/`) | 6 while warm (8 cold) | `test_sign_in_cache.py` |
-| Athlete Home | ≤ 11, the same with one or five past sessions | `test_home_plans.py` |
+| Any signed-in request's sign-in check (`/api/auth/me/`) | 2 while warm (4 cold) | `test_sign_in_cache.py` |
+| Athlete Home | ≤ 13, the same with one or five past sessions | `test_home_plans.py` |
 | Usage totals for a period | exactly 6, the same after 50 more sets | `test_usage_query_budget.py` |
 | Group History | 3 data queries for the whole group | `test_group_history_and_pdf.py` |
 | Report list | 2 report reads (count and page), without the report bodies | `test_report_projection.py` |
@@ -93,13 +94,13 @@ docker run --rm --network edge-athlete-remote_default --env-file .env \
 - Its writes are rolled back after each call.
 - To run the query-count tests as CI does, with a real Postgres and broker in throwaway containers: `scripts/ci-stack.sh <prefix> local` and `scripts/ci-stack.sh <prefix> remote`, optionally with test labels. `scripts/ci-stack.sh <prefix> down` removes them.
 
-### Behaviour under load: the Locust load test on Demo U
+### Behaviour under load: the Locust load test
 
-`loadtest/` plays a whole class against **Demo U**, the Dell's test school, over HTTPS the way the internet reaches it: athletes signing in and lifting, gym tablets, the coach, phones and the wall watching, sensors sending pulses, reps and motion. Half an online class signs in at minutes 2–4 to copy a class-start rush. Full details are in `loadtest/README.md`.
+`loadtest/` plays a whole class against a **test school**, over HTTPS the way the internet reaches it: athletes signing in and lifting, gym tablets, the coach, phones and the wall watching, sensors sending pulses, reps and motion. Half an online class signs in at minutes 2–4 to copy a class-start rush. Full details are in `loadtest/README.md`.
 
 ```bash
 LOCUST=~/.venvs/ea-loadtest/bin/locust PYTHON=~/.venvs/ea-loadtest/bin/python \
-  loadtest/run.sh online-100 60 https://demo-u-u3fyig.edgeathlete.online
+  loadtest/run.sh online-100 60 https://<test school address>
 ```
 
 On the Dell, just before each run, `loadtest/dell-top.sh <room>` samples CPU and memory every 15 s for the school's parts, the shared Postgres and the whole machine, then writes each part's average and peak. The load test can't see these from the Mac.
@@ -107,12 +108,12 @@ On the Dell, just before each run, `loadtest/dell-top.sh <room>` samples CPU and
 **Safety rules:**
 
 - It builds its own room through the public API with one coach login, and takes it down at the end. Nothing is seeded on the server and nothing needs SSH.
-- The coach login comes from the secret card for that run only. It is never written to disk.
-- It checks the school is the one named (`BENCH_SCHOOL`, Demo U unless told), that the subscription has room, and that **no Training Session is running at all**. It never ends a session it didn't make.
+- The coach login is given for that run only. It is never written to disk.
+- It checks the school is the one named (`BENCH_SCHOOL`), that the subscription has room, and that **no Training Session is running at all**. It never ends a session it didn't make.
 - Everything it makes is named "Load test &lt;run id&gt;". An interrupted run is cleaned up with `python loadtest/room.py --cleanup <run id> <address>`.
-- The Training Group, Program and the session's history stay, because the public API can't delete them. Each run adds one class's history to Demo U.
+- The Training Group, Program and the session's history stay, because the public API can't delete them. Each run adds one class's history to the test school.
 - Like the screens, it retries a busy server every 15 s on a 5xx, a 429 or no answer, so it measures the people it says it does.
-- Run it against Demo U only, never a real school.
+- Run it against a test school only, never a real one.
 
 Results land in `loadtest/results/<room>-<time>/`: each route's median and slowest 5%, failures by reason, an HTML report, and one extra row, **End Set → coach screen**.
 
@@ -136,12 +137,20 @@ The remaining failures are 409s: a rack changed, a phase moved on, or a rack rel
 
 One request, measured locally, online-100 room: the room feed's fresh build went from 1,836 to 49 queries (446 → 19 ms), and its remembered copy is 5. The check-in poll went from 1,806 to 16. A rep went from 39 to 25. Start Set went from 21 to 30, by design (the stored rep rule).
 
-## What to watch as schools grow
+### Since then: v0.15.4
 
-From the online-100 run:
+The same 100-athlete class, 12 minutes, one school. The changes in between: threads, a slower refresh on the wall and phones, a 10-second check-in on racks, and leaner sign-in and rack reads.
 
-- **CPU is the next limit, not memory.** At 100 athletes Django used about 1.6 cores across its 3 workers, and the slowest 5% of requests took 0.5–0.75 s. Memory had room: the web container peaked at 380 of 768 Mi, the readiness container at 43 of 96 Mi.
-- **The biggest single load is phones watching the room.** 20 phones made 69,544 room-feed requests in the hour (about 19 a second, 340 ms each on the Dell). If online classes grow past 100, or several big classes share one machine, look here first: get more phones onto the remembered copy, or add a second Django worker process.
-- **Several schools at once wasn't measured.** Spec 15b loaded one school at a time. How many big classes one Dell carries at the same time is still an open question.
-- **Sensors' motion messages.** Every sensor sends 10 a second that nothing reads. Only firmware can change that. The broker used about 0.03 of a core for them at online-100.
-- **Not yet checked on real devices:** Screen Wake Lock keeping a rack tablet's or phone's rack held while the screen dims.
+| Measure | v0.15.1 | v0.15.4 |
+|---|---|---|
+| Every request (median) | 130 ms | 61 ms |
+| Every request (slowest 5%) | 580 ms | 310 ms |
+| End Set → coach screen (median) | 1.1 s | 0.80 s |
+
+Full tables: `specs/later/15b-backend-scale-and-security/07-results.md`.
+
+## First visits: the app's files are compressed
+
+Since v0.19.0 the app's own files go out compressed. A first visit to the sign-in page downloads 425 KB instead of 1,362. On a shared 20 Mbit/s connection, 30 phones opening the app for the first time together were all ready in 5.9 s instead of 17.9. Phones that have already opened this version don't download it again.
+
+The speed checks are kept in `e2e/speed/`, with their results in `e2e/speed-baseline.md`.

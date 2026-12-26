@@ -19,12 +19,13 @@ Preview first. Nothing saves until you press Import.
 ## Roster
 
 ```
-athlete_name,training_group
-Jordan Lee,Varsity Football
-Sam Rivera,Varsity Football
+first_name,last_name,training_group
+Jordan,Lee,Varsity Football
+Sam,Rivera,Varsity Football
 ```
 
-`training_group` is optional, as are `nfc_tag_id` and `notes`. A row's `notes` becomes that
+Only `first_name` is needed. `last_name`, `nickname`, `training_group`, `nfc_tag_id` and `notes`
+are optional. An older sheet with one `athlete_name` column still works. A row's `notes` becomes that
 athlete's first note in ANALYTICS → Notes, written by you (at most 4,000 characters).
 
 Upload it again after adding names — people already on the roster are skipped, not
@@ -84,7 +85,8 @@ Day 2 - Upper,Barbell Row,2,4,8,70
 
 There's no column for pounds.
 
-On upload you choose a **template** (you'll run it again) or **one TrainingGroup's plan**.
+Under **Import a plan into** you choose a **Training Block** (you'll run it again) or **one
+Training Group's Training Program**.
 Either way the new days are added after what's already there.
 
 ---
@@ -106,7 +108,7 @@ saves until every line is clean.
 | Must be saved as UTF-8 CSV | Re-save as **CSV UTF-8** |
 
 Two athletes with the same name? You'll be asked which — and asked far less often
-if you pick the TrainingGroup you're importing for.
+if you pick the Training Group you're importing for.
 
 A max sheet never creates people. An unknown name stops and asks, so a typo can't
 become a second Jordan Lee.

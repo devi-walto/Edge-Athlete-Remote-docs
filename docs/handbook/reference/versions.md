@@ -130,9 +130,10 @@ git tag -a v0.3.0 -m "what changed, and what is knowingly incomplete"
 git push origin v0.3.0
 ```
 
-**Pushing a tag deploys it.** `release.yml` builds that version's images and moves every
-school on the remote server to it, the demo school first, as soon as the tagged commit is
-on `main`. A tag pushed for a commit not yet on `main` waits, and deploys once it gets there.
+**A tag deploys once its commit is on `main`.** `release.yml` then builds that version's images
+and moves every school on the remote server to it, the demo school first (a school on hold is
+skipped). A tag on a commit that isn't on `main` yet waits. `main` moves forward by itself every
+third day, or sooner by hand.
 
 Annotated (`-a`), not lightweight, so the tag carries a message, an author and a
 date of its own.

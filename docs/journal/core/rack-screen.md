@@ -23,11 +23,11 @@ The tablet at each rack. The only screen an athlete actually touches, and the on
 
 | Job | First | Now | Where it lives |
 |---|---|---|---|
-| Keeping reps safe mid-set | — | **the browser's own database (IndexedDB)**, cleared only after the server confirms | `react/src/db/repBuffer.js` |
+| Keeping reps safe mid-set | — | **the browser's own database (IndexedDB)**, cleared only after the server confirms | `react/src/live/repBuffer.ts` |
 | How a sensor reaches the rack | Wi-Fi (MQTT), then Bluetooth too (WT901, through a program on the base station) | **MQTT sensors everywhere**, local and remote (since Oct 27) | {doc}`remote/sensors` |
 | Linking a sensor to a rack | a coach, on the coach's screens | **one rep with the bar**, from the tablet or from Room Layout (60 seconds); an athlete's own sensor is attached on join | {doc}`remote/virtual-racks` |
 | Who's lifting online | — | **the rack's owner**, on a virtual rack | {doc}`remote/virtual-racks` |
-| The athlete's plan | read once at check-in | **re-read after every set** | `RackScreen.jsx` |
+| The athlete's plan | read once at check-in | **re-read after every set** | `react/src/rack/RackScreen.tsx` |
 | Making and clearing a rack | a coach handed out numbered slots; "no rack" meant release (Aug 12) | **the tablet makes its own rack**; a coach can **Clear** or **Remove** it (Nov 16) | Room Layout |
 
 ## The problem
@@ -58,7 +58,7 @@ Worth knowing before changing anything nearby:
 4. **Complete.** Exactly one submission per set, guarded so a double-tap can't make two. The plan is re-read afterwards, so a coach's edit mid-session reaches the rack by the next set, and a finished movement moves on to the next one by itself.
 5. **Rest.** The check-in list comes back, so the next lifter can take the rack.
 
-**Next (decided Oct 27, not built):** reps past the prescription won't count. The screen will say "Reps past 5 won't count," and the server will decide which reps count, not the firmware: *the sensor just reports what happened.* A set with bad reps is what False Set is for.
+**Which reps count** *(decided Oct 27, built Nov 20, v0.11.0)*. Reps past the prescription don't count, and neither does one too slow to be a rep. The server decides which reps count, not the firmware: *the sensor just reports what happened.* Every rep is kept, marked with whether it counts and why not. A set with bad reps is what False Set is for. The same release lets the lifter adjust a set before ending it, and v0.11.1 reopens one from its summary (**Back to set**).
 
 ## Reps in progress aren't results
 
@@ -82,7 +82,7 @@ The cost is two copies of the same reps, and a real chance of mixing them up whe
 
 **Why I moved on (Oct 27):** one kind of sensor everywhere, local and remote, simplifies the hardware story. The new sensor (ESP32-C6 + BNO085) speaks MQTT over Wi-Fi in the gym and over the internet from home ({doc}`remote/sensors`).
 
-**Where I landed: MQTT sensors everywhere.** On a local install, a coach links a sensor to a rack in **Room Layout**, or from the **rack card in Session** while looking at it. Online, an athlete's own sensor attaches to their virtual rack when they join.
+**Where I landed: MQTT sensors everywhere.** A sensor is linked to a rack with one rep, from the tablet, from **Room Layout**, or from the **rack card in Session**. Online, an athlete's own sensor attaches to their virtual rack when they join.
 
 *Update, Nov 16 (spec 10): the Bluetooth code is gone.* The agent, its routes, the rack screen's health check and "controls are paused" screen, and the Bluetooth half of the rack setup were removed; old WT901 sensor rows stay in the database, switched off. Bluetooth may come back for the ESP32 sensor, and nothing removed makes that harder.
 
@@ -98,7 +98,9 @@ One lesson from it is worth keeping: when sensor selection moved to the rack, th
 
 **Why leaving it open is safe:** announcing gets a sensor a row and nothing else: no rack, no data path. The step that matters is linking, and that's a coach action. **The one rule that would be a hole if it broke:** announcing must never change a sensor that already exists, or anything on the gym's Wi-Fi could take over a linked sensor's rack. There's a test whose only job is that.
 
-**Online it's different:** registering is coach-only, and a sensor claims itself with an athlete's one-time code instead ({doc}`remote/sensors`).
+*Since Nov 16* there's no announcing step: a sensor's first pulse makes its row (below).
+
+**Online it's different:** a sensor claims itself with a one-time code instead ({doc}`remote/sensors`).
 
 ## A tablet can be released, not only assigned
 
@@ -133,7 +135,7 @@ One lesson from it is worth keeping: when sensor selection moved to the rack, th
 
 ## The freeze, and why it ended
 
-For most of the project, `react/src/rack/`, `react/src/db/repBuffer.js` and `react/src/device.js` were **frozen**: ship as-is, build alongside them. Several people were building against this behaviour at once while it was also the demo, and small "improvements" to a shared contract break things in ways that are hard to trace.
+For most of the project, `react/src/rack/`, `react/src/db/repBuffer.js` and `react/src/device.js` (now `live/repBuffer.ts` and `lib/deviceId.ts`) were **frozen**: ship as-is, build alongside them. Several people were building against this behaviour at once while it was also the demo, and small "improvements" to a shared contract break things in ways that are hard to trace.
 
 **It was lifted on Aug 10**, because two known bugs sat inside it and couldn't be fixed there: the screen's periodic refresh is off during an active set, and an athlete's plan was read once at check-in and never again. The second is fixed (the plan is re-read after every set). The first matters much less now that reps arrive at QoS 1 and the broker holds them for a screen that blinks off ({doc}`real-time`).
 

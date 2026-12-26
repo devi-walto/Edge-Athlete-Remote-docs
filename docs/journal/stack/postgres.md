@@ -15,7 +15,7 @@ rack screen ──whole set──► django ──one transaction──► postg
 
 Django owns the schema; nobody writes SQL by hand.
 
-**Where it lives.** **Local:** container `edgeathlete-postgres`, image `postgres:15`, data in the `postgres_data` volume, not exposed outside the Compose network. **Remote:** **one shared Postgres 15.18** in the `edge-athlete` namespace, with **a database per school** and a login that can open only that one ({doc}`../core/remote/databases`).
+**Where it lives.** **Local:** container `edgeathlete-postgres`, image `postgres:15.20`, data in the `postgres_data` volume, not exposed outside the Compose network. **Remote:** **one shared Postgres 15.20** in the `edge-athlete` namespace, with **a database per school** and a login that can open only that one ({doc}`../core/remote/databases`).
 
 **Worth knowing.** ⚠️ `docker compose down -v` and `ea-reset-hard` delete that
 volume. That is the only way to lose a season of training, and it takes the NFC

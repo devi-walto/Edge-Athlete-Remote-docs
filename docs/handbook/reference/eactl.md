@@ -10,7 +10,7 @@ step-by-step version, see the Remote server guide.
 
 The remote server's commands. **It runs on the server:** SSH in, then type `eactl`. `eactl help` prints this list. Every command prints the `kubectl` it runs before running it.
 
-A school is named by its **name** (`"Demo U"`) or its **short name** (`demo-u-u3fyig`, made once from the name and never changed). Tab completion fills in both.
+A school is named by its **name** (`"Demo U"`) or its **short name** (`demo-u-` and a few random letters and digits, made once from the name and never changed). Tab completion fills in both.
 
 For the step-by-step version, see {doc}`../guides/remote-server`.
 
@@ -20,17 +20,19 @@ For the step-by-step version, see {doc}`../guides/remote-server`.
 |---|---|---|
 | `eactl init` | Asks this server's settings (app domain, certificate email, commerce domain, an older Porkbun domain if any, the from address for emails and your address for schools' requests) and saves them to `/etc/edgeathlete/eactl.env`. Puts the `eactl` shortcut in `/usr/local/bin` | settings only |
 | `eactl check` | Is this server's cluster answering? | no |
-| `eactl apply-cluster` | Puts the server-wide add-ons on (`k8s/cluster`: cert-manager, Let's Encrypt issuers, the one wildcard certificate, Traefik settings, the one request-body limit every school's API uses, the hairpin DNS rule, the address updater, the holding page, the deploy login). **Shows a preview first** | yes, server-wide |
+| `eactl apply-cluster` | Puts the server-wide add-ons on (`k8s/cluster`: cert-manager, Let's Encrypt issuers, the one wildcard certificate, Traefik settings, the one request-body limit every school's API uses, the limits on live connections, the hairpin DNS rule, the address updater, the holding page, the deploy login). **Shows a preview first** | yes, server-wide |
 | `eactl apply-db` | Puts the shared Postgres on (`k8s/db`). Applied on its own, with its own preview, because if it goes wrong every school is affected | yes, every school |
 
 ## Schools
 
 | Command | What it does | Changes anything? |
 |---|---|---|
-| `eactl new "Name"` | Makes a school: its namespace, its database and database login in the shared Postgres, its settings and secrets, and the app. Public over HTTPS straight away; nobody can do anything there until it's claimed with its setup code | yes |
+| `eactl new "Name"` | Makes a school: its namespace, its database and database login in the shared Postgres, its settings and secrets, and the app. Public over HTTPS straight away; nobody can do anything there until it's claimed with its setup code. Its space on the server refuses programs that want control of the server itself (the pod limit, see {doc}`security`) | yes |
 | | `--version v0.8.2` a different release than the other schools · `--address x.y.com` an address outside the domain (gets its own certificate; its DNS record is yours to make) · `--canary` updated first on every deploy (the demo) | |
-| `eactl list` | Every school: name, short name, status, release, address | no |
+| | `--short-name SHORT` rebuilding a school on a new server under its old short name, so its address, database name and off-site folder stay the same (refused if malformed or already used) | |
+| `eactl list` | Every school: name, short name, status, release, held, address. | no |
 | `eactl status "Name"` | One school's health: each part, its release, its certificate | no |
+| | `--json` the same as JSON, plus the school's nightly-copy job | |
 | `eactl move "Name"` | Moves a school to `<short name>.<domain>` (or `--address` another name under the domain). It answers at both addresses until `eactl move "Name" --finish` retires the old one | yes |
 | `eactl remove "Name"` | Deletes a school: app, settings, database and database login. **Takes a safety copy first**, and only goes ahead once you type its short name | **deletes** |
 
@@ -38,10 +40,14 @@ For the step-by-step version, see {doc}`../guides/remote-server`.
 
 | Command | What it does | Changes anything? |
 |---|---|---|
-| `eactl update "Name"` | Brings one school up to date with the template, at its current release. Also gives it the current email key and settings; if those changed, django restarts, which **ends open sets** | yes |
+| `eactl update "Name"` | Brings one school up to date with the template, at its current release. Also gives it the current email key and settings; if those changed, django restarts, which **ends open sets**. Turns on the school's **pod limit** if it isn't on yet (from v0.20.0; nothing restarts for it, and a release does it too). **Refuses a suspended school** (applying the template would start it again): `eactl reactivate` first | yes |
 | `eactl update "Name" v0.8.1` | Moves one school to a release, forward or back. Before it changes release, its database changes are checked against that release; going back offers to undo them behind a safety copy, and **holds the school** | yes |
 | `eactl update --all` | Every school. Schools marked `ea/canary=true` (the demo) go first; **if one fails, no other school is touched**. Held schools are skipped | yes |
+| | `--steps "v0.9.0 v0.10.0 …"` every released version (the release workflow gives it): the demo moves through each one it hasn't run yet, oldest first, each started and ready before the next; the others still jump straight to the newest. A step that breaks puts the demo back on the last version that worked and stops the run, naming it | |
 | | `--version 0.8.2` same as typing the version · `--yes` no questions (what the automatic deploy uses) | |
+| `eactl suspend "Name"` | Stops a school: its parts are scaled to nothing, its address shows a notice with its name and who to ask (a small web server answering as the school's screens, `k8s/app/suspended-notice.yaml`), its status becomes `suspended`. **Nothing is deleted.** The API answers nothing meanwhile. Releases and `update --all` skip it | yes |
+| `eactl reactivate "Name"` | Starts a suspended school again: the notice goes, each part is scaled back to one and waited for, status `active` | yes |
+| `eactl set-name "Name" "New name"` | Writes the name on the school's sign-in card into its own settings (`EA_INSTALLATION_NAME`, up to 120 characters), then restarts django, which **ends open sets**. A school with no name set shows "Coach workspace". | yes |
 | `eactl hold "Name"` | Keeps a school at its release. Automatic deploys and `update --all` skip it; updating it by name still works | label only |
 | `eactl unhold "Name"` | Lets it follow releases again | label only |
 
@@ -51,6 +57,9 @@ For the step-by-step version, see {doc}`../guides/remote-server`.
 |---|---|---|
 | `eactl setup-code "Name"` | Issues the one-time code that claims a new school's first administrator. Send it to the school's coach. Running it again replaces the old code, which is also how to cancel one | yes |
 | `eactl make-admin "Name" USER` | Makes an existing login an administrator again, for a school whose only administrator is locked out. Never makes a login or sets a password. `--reactivate` if that login was switched off | yes |
+| `eactl founding-admin` | Every school's founding administrator, and everyone who is or was an administrator there, first one first, with their emails | no |
+| `eactl founding-admin "Name"` | The same for one school. `--set USER` hands the role to another active administrator, who then comes before every other; `--recover` emails the founding administrator a one-time link, to an address you confirmed with them | only with `--set` or `--recover` |
+| `eactl reset-coach-logins "Name"` | After a break-in: signs every coach out, switches their passwords and the common login off, stops unused links and codes, and lets only the founding administrator back in. Asks for a reason and the school's name typed back, then prints what to check. `--athletes` includes athletes' logins, `--since DATE` sets how far back the report looks. Follow the steps in {doc}`../guides/remote-server` | yes |
 
 ## Subscriptions
 
@@ -58,14 +67,15 @@ What a school pays for. The app never handles money: you send a quote or invoice
 
 | Command | What it does | Changes anything? |
 |---|---|---|
-| `eactl subscription "Name"` | Shows the subscription in force, and athlete accounts and coach seats used against it | no (starts or stops the over-limit clock if the school has crossed its limit) |
+| `eactl subscription "Name"` | Shows the subscription in force, and athlete accounts and Coach Accounts used against it | no (starts or stops the over-limit clock if the school has crossed its limit) |
 | `eactl subscription "Name" --tier Trial --trial 2027-01-11:2027-02-07` | Starts an unpaid, unlimited Trial. It needs no paid limits or renewal date | adds a row |
 | `eactl subscription "Name" --tier Starter --athletes 70 --coaches 2 --renews 2027-08-01` | Records a paid subscription. The first paid row needs all four; after that, give only what changes and the rest stays. Every change is a new line in the school's history, which its admin coaches see | adds a row |
 | | `--purchased 2027-02-01` the purchase date (today on the first paid row, then carried) · `--tz America/Chicago` the school's time zone · `--trial 2027-01-11:2027-02-07` past or current trial dates · `--add-on-ends 2027-08-31` the last day of an add-on · `--grace-until 2027-03-20` nothing pauses before this date · `--note "..."` your own note, never shown to the school · `--trial none`, `--add-on-ends none`, `--grace-until none` take one off | |
-| `eactl invoice "Name" add --number EA-2027-004 --amount 2000` | Records an invoice you sent. `--issued DATE` (today if left out), `--paid DATE` | adds a row |
+| `eactl invoice "Name" add --number EA-2027-004 --amount AMOUNT` | Records an invoice you sent. `--issued DATE` (today if left out), `--paid DATE` | adds a row |
 | `eactl invoice "Name" paid EA-2027-004` | Marks it paid. `--on DATE` | yes |
 | `eactl invoice "Name" list` | The school's invoices | no |
-| `eactl usage` | Every school, one row each: this week's lifting, the previous four full weeks, athlete accounts and coach seats against limits, scheduling/limit warnings, and open subscription requests. A school whose command fails appears as Unavailable | no |
+| `eactl usage` | Every school, one row each: this week's lifting, the previous four full weeks, athlete accounts and Coach Accounts against limits, scheduling/limit warnings, and open subscription requests. A school whose command fails appears as Unavailable | no |
+| `eactl usage "Name" --json` | One school's summary as JSON, with a `plan` block (its stretch, trial dates and targets, the 2 weeks to buy, renewal and grace dates). It never carries athletes | no |
 | `eactl usage --resolve "Name" REQUEST_ID` | Marks that school's request resolved. The original request and its usage snapshot stay saved | sets `resolved_at` |
 
 **Warnings and open requests.** "Stopped scheduling" means no session was scheduled in the last
@@ -83,6 +93,36 @@ has not bought after that, it becomes history-and-export only; no over-limit clo
 starts. Record a paid tier to restore full access. `--purchased` sets the date (the day you record
 the first paid row if left out), and paid limits start that day even during a trial or its bonus.
 
+**Elite's limits are each school's own.** `--tier Elite --renews 2027-08-01` starts it with none:
+nothing is limited, nobody is paused, and the school sees only its counts. Once you have agreed
+limits, record both with `--athletes N --coaches N`. From then on the school sees its own numbers
+and gets the same bars, notices, 10% cushion and 28-day clock as any other plan. Moving a school to
+or from Elite never carries the old plan's limits along, so give the new ones in the same command.
+
+**A plan's size changes for new schools only.** Each school keeps the limits on its own record. To
+give an existing Program school the current 500 athletes: `eactl subscription "Name" --athletes 500`.
+Everything else stays, and its history says "Limits changed". Until then its own box shows the
+limits it has, with "Request a quote" for the price.
+
+**When a paid plan isn't renewed.** From the day after `renews_on`, every coach sees "renewal
+overdue" for 30 days; everything keeps working. The day after that, the plan stops: history and
+export only, as after a trial nobody bought, with the stopped plan's own words ("Your school's
+subscription has stopped") on sign-in and refused actions. Record the new renewal date
+(`--renews`) to restart it. `--grace-until` pushes the stop out to that date, the same way it
+pushes out over-limit pausing ("nothing pauses before this date"). `eactl subscription "Name"`
+says when a plan is overdue or stopped.
+
+**The operator's name.** The screens name whoever runs the service ("Edge Athlete support
+will reply with a quote or invoice"). It comes from the server setting `SUBSCRIPTION_CONTACT_NAME`
+("Edge Athlete support" when unset), beside
+`SUBSCRIPTION_CONTACT`, the address requests are emailed to.
+
+**Ending a trial early, and a second trial.** To end a trial early, give it a new last day:
+`--trial 2027-01-11:2027-01-24`. The 14 days to buy then count from that day, exactly as if it had
+run out, and its report covers the weeks it ran. Dates that overlap a trial re-date it (a finished
+trial's report is frozen again on its new dates); dates that overlap none start another trial. A
+school can have several. Its screens follow the newest, and each past one keeps its own report.
+
 ## Demo data
 
 Only ever adds. It recognizes its own rows and never touches real ones.
@@ -90,7 +130,7 @@ Only ever adds. It recognizes its own rows and never touches real ones.
 | Command | What it does | Changes anything? |
 |---|---|---|
 | `eactl seed "Name"` | Four invented athletes, each with a simulated sensor, a plan, a live session and a few finished sets. Refuses on a school with no coach yet, with another session running, or with a real athlete under a demo name. Asks for the short name. `--reset` removes its earlier demo rows first | adds rows |
-| | `--guest-logins` (remote only) adds three guest seats for a live demo, Taylor Grant, Morgan Hayes and Sam Ortiz, each with a rack waiting in the room before anyone signs in. They and Jordan Lee get demo logins: first name / first name + `pass123` (`jordan` / `jordanpass123`). Someone who already has a login keeps it. A guest is never a phantom, so a seat nobody takes stays an empty rack | adds rows and logins |
+| | `--guest-logins` (remote only) adds three guest seats for a live demo, Taylor Grant, Morgan Hayes and Sam Ortiz, each with a rack waiting in the room before anyone signs in. They and Jordan Lee get demo logins, which the command prints. Someone who already has a login keeps it. A guest is never a phantom, so a seat nobody takes stays an empty rack | adds rows and logins |
 | | `--usage-scenario mid-trial`, `finished-trial`, `renewal` or `coming-back` adds scheduled historical weeks, real sets and counted reps, max history, and the matching demo subscription. Finished trials freeze their report; renewal includes a Year Summary; coming-back has no open training. Use `--reset` to switch scenarios. Existing real subscription or usage history is refused, never mixed | adds rows and a demo subscription |
 | `eactl sim "Name"` | Wakes the demo athletes' sensors for 2 hours. Each sends reps while its athlete's set is running | adds rows |
 | | `--phantom` the athletes also lift on their own, set after set (except the hands-on demo athlete) · `--hours N` · `--stop` ends it early | |
@@ -100,9 +140,13 @@ Only ever adds. It recognizes its own rows and never touches real ones.
 | Command | What it does | Changes anything? |
 |---|---|---|
 | `eactl backup "Name"` | A safety copy of one school's database, now | no |
-| `eactl restore "Name"` | Lists the school's safety copies (newest first, with why each was taken), asks which, and replaces the database with it. **Takes a fresh safety copy first**, so a restore can be undone too | **replaces the database** |
+| `eactl restore "Name"` | Lists the school's safety copies (newest first, with why each was taken), asks which, and replaces the database with it. **Takes a fresh safety copy first**, so a restore can be undone too. Refuses a copy from a newer release, a cut-off copy, or one that isn't a school's. Pauses the school's daily jobs while it works | **replaces the database** |
+| | `--file FILE` a copy from elsewhere: a nightly copy off the server, unlocked on your laptop (`.sql.gz`), or a `.sql`. A copy names its school inside; another school's is refused unless `--from-school SHORT` says so on purpose | |
+| | `--unsigned` restore a copy that has no signature: one from before v0.18.2. A copy whose signature is **wrong** (changed since, or another server's) is always refused | |
+| `eactl restore-check "Name"` | Loads a copy (the newest, or `--file FILE`) into a throwaway database, with a throwaway login, and shows its athletes, sets and reports, with their original times, beside the school's; then deletes the throwaway database | no |
+| `eactl backups` | Every school's nightly copy off the server: the last one that worked, whether the storage refuses to delete it, and any late (over 26 hours), paused, unsigned or not set up | no |
 
-Safety copies are `pg_dump` files in `/var/lib/edgeathlete/snapshots/<short name>/`, root only. The last 5 per school are kept, none older than 30 days. `remove` and `restore` take one by themselves. **They're on the same Dell as the schools**, so they don't survive losing the machine. Nightly copies off the server aren't built yet.
+Safety copies are `pg_dump` files in `/var/lib/edgeathlete/snapshots/<short name>/`, root only. The last 5 per school are kept, none older than 30 days. `remove` and `restore` take one by themselves. **They're on the same Dell as the schools**, so they don't survive losing the machine: that's what the nightly copy off the server is for (the `offsite-backup` job, once it is set up: see `scripts/remote/README.md`, "Off-site copies"). Both are the same format; the nightly one is gzipped and locked with a key only you hold.
 
 ## Looking inside a school
 
@@ -112,6 +156,7 @@ Safety copies are `pg_dump` files in `/var/lib/edgeathlete/snapshots/<short name
 | `eactl get-session-link "Name"` | The link athletes use to join: the running session, plus any set up but not started | no |
 | `eactl logs "Name" PART` | The last 100 lines a part printed. PART is `django`, `react`, `mosquitto`, `mqtt-listener`, `monitoring-publisher`, `setup` (Django's start-up step: migrations, rack recovery) or `sim`. `-f` keeps following | no |
 | `eactl shell "Name"` | A command line inside the school's Django, for `manage.py` commands by hand. `exit` to leave | whatever you type |
+| `eactl export "Name"` | Everything the school has recorded, in one zip: the **complete copy** an administrator can download from **Export my data** (spec 19). The school's page lists it as "Operator export", with nothing to download. Written to `<short>-export-<date>.zip` here, or `--to FILE`; only you can read it; never replaces a file; nothing is kept if the export fails or is stopped. **It holds athletes' names and records**: keep it private and delete it once it has gone where it's going | no (writes a file here) |
 
 ## eactl itself
 

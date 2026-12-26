@@ -21,7 +21,7 @@ Everything that updates a screen without someone pressing refresh. For every top
 | MQTT in the browser | a new random client name every reconnect, QoS 0 | **mqtt.js, QoS 1.** The rack screen: a stable client name and `clean: false`. The room feed: `clean: true`, and it fetches the room again on every connect | The broker can hold reps for a rack screen that blinked off; the room feed doesn't need a queue, it asks the server |
 | MQTT on the sensor | PubSubClient, QoS 0 only | **ESP-MQTT, reps at QoS 1** | See {doc}`remote/sensors` |
 | Telling screens the room changed | Django broadcasting the data | **a `MonitoringEvent` row, sent by `monitoring-publisher`, retained, at most one a second** | A missed message can't leave a screen wrong, and no athlete names or ids go on the broker |
-| Broker memory | none: everything lost on restart | **`persistence true`**, kept 1 day per client | Queued messages survive a broker restart |
+| Broker memory | none: everything lost on restart | **`persistence true`**, kept 1 day per client (online: 1 hour, at most 100 messages) | Queued messages survive a broker restart |
 
 ## The problem
 
@@ -74,7 +74,7 @@ One **Mosquitto** broker, and everything talks to it. Sensors publish, browsers 
 **Why I moved on:**
 
 - **Fire-and-forget.** A screen that blinked off for a second missed it, and stayed wrong until someone refreshed.
-- **It puts athletes' data on the broker.** Online, the screens' listener is open to read, so anything on it is effectively public.
+- **It puts athletes' data on the broker,** where it doesn't need to be. The screens can ask the server for it.
 
 **Where I landed:** tell the screens only that **something changed**, and let them ask the server for the truth.
 
@@ -99,7 +99,7 @@ The first version lost messages easily: browser subscriptions at QoS 0, a **new 
 All four are fixed:
 
 - **The rack screen** connects with a stable name (`<device id>-<tab id>`) and `clean: false`, and subscribes at QoS 1. The broker queues reps for a screen that drops for a moment. **The room feed** (the room display and the coach's live room) connects with `clean: true` instead: it has nothing to queue, because it fetches the room again each time it connects and gets the retained message.
-- **The broker** has `persistence true`, and keeps a disconnected client's queue for 1 day.
+- **The broker** has `persistence true`, and keeps a disconnected client's queue for 1 day (online for 1 hour, up to 100 messages, since v0.18.2).
 - **The sensor** moved from PubSubClient to ESP-MQTT and sends reps at QoS 1, kept until the broker confirms ({doc}`remote/sensors`). QoS 1 means *at least* once, so the rack screen drops a rep it has already stored.
 - **Django** publishes at QoS 1.
 

@@ -32,10 +32,11 @@ comparison that matters is the order of magnitude.)
 
 :::{important}
 **There is no internet in the gym.** The local install's base station broadcasts its
-own Wi-Fi and everything joins that. No cloud, no accounts, nothing phoning home.
+own Wi-Fi and everything joins that. No cloud, nothing phoning home. Only coaches have
+logins there; athletes just pick their name at a rack.
 
 This one fact explains a surprising number of decisions later — including a whole
-class of browser features we are not allowed to use.
+class of browser features we can't use there.
 
 **The same app also runs online.** The remote server hosts each school at its own
 HTTPS address, with coach and athlete logins and sensors that connect over the
@@ -47,22 +48,23 @@ internet ({doc}`journal/core/remote/hosting`). Where the two differ, the page sa
 | | |
 |---|---|
 | **Node** | a sensor on the bar. Works out each rep's speed **on the device** and sends one message per rep. Never streams raw data. |
-| **Base station** | a mini PC. Runs the database, the web app, the broker, and the Wi-Fi itself. |
+| **Base station** | a mini PC in the gym. Runs the database, the web app, the broker, and the Wi-Fi itself. Online, the remote server does this job for many schools. |
 | **Rack screen** | a tablet at each rack. What athletes touch. |
-| **Wall display / coach tablet** | the same web app in two other modes — a room scoreboard, and the admin tool. |
+| **Wall display / coach tablet** | the same web app in two other modes: the room display, and the coach's screens. Online, an athlete's own phone is one more. |
 
 ## How one rep travels
 
 ```
-node ──► broker ──► rack screen ──► browser storage
+sensor ─► broker ─► rack screen ──► browser storage
                                         │  reps pile up here during the set
                                         ▼  ONE post when the set ends
                                      django ──► postgres ──► broker ──► wall + coach
+                                                          ("something changed")
 ```
 
 Two things in that line surprise people, and both are deliberate:
 
-**The server never sees a single rep message.** Reps go node → broker → tablet and
+**The server never sees a single rep message.** Reps go sensor → broker → tablet and
 stop there. The `Rep` rows are written once per completed **set**. The tablet does
 tell the server each new rep count as it goes, so the room can show it; that saves
 the rack's live state, not the rep.
@@ -77,11 +79,12 @@ once for a whole group; each athlete's bar is worked out against their own curre
 max when the screen is read. That max can go **down**, and prescribed weights follow
 it down. That is the design — {doc}`handbook/reference/database-tables`.
 
-**Some files are frozen.** `react/src/rack/`, `react/src/live/repBuffer.ts` and
-`react/src/lib/deviceId.ts` are a fixed contract. Build alongside them, not inside them.
+**A plan, a date and a training day are three things.** A Training Program is the plan, a slot on
+the Calendar says which of its days falls on which date, and a Training Session is the day that
+actually happens. {doc}`handbook/reference/database-tables` walks through them.
 
 **Live updates do not go through the web server.** Screens talk to the broker
-directly. Adding a WebSocket layer to Django was considered and rejected —
+directly, hear only that something changed, and fetch the details themselves. Adding a WebSocket layer to Django was considered and rejected —
 {doc}`journal/core/real-time`.
 
 ## The stack

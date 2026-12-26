@@ -20,7 +20,7 @@ namespace cert-manager     certificates
 **Worth knowing.**
 
 - ⚠️ **Never forward 6443**, the cluster's control port. It's managed from inside the home network only.
-- ⚠️ **Kernel updates can break every container.** On Nov 5, kernel 7.0.0-42 started applying the host's AppArmor rules inside containers. The kernel packages are held until that's fixed ({doc}`../../handbook/guides/remote-server`).
+- ⚠️ **Kernel updates can break every container.** On Nov 5, kernel 7.0.0-42 started applying the host's AppArmor rules inside containers. Try a new kernel with a planned reboot ({doc}`../../handbook/guides/remote-server`).
 - The local install doesn't use k3s. One machine running one school is what Compose is the right size for.
 
 **More:** {doc}`../core/remote/hosting` · {doc}`traefik` · {doc}`docker`

@@ -30,7 +30,9 @@ Not MQTT, but the same data contract, so they live here too.
 ```json5
 {
   "session_id": 1,
-  "label": "Thursday — Lower + Push",
+  "label": "Lower + Push",
+  "group_names": ["Varsity Football"],   // the groups in the room, and the session's day:
+  "date": "2026-12-10",                  // each on its own, never inside the name
   "roster": [
     { "athlete_id": 4, "first_name": "Jordan", "last_name": "Lee", "nickname": "", "has_data": true,
       "maxes":   { "1": 315.0 },    // { exercise_id: current reference max (lbs) }
@@ -50,16 +52,12 @@ Not MQTT, but the same data contract, so they live here too.
   15b the check-in screen polled this whole route every 5 s.)
 - `exercise_id` is the **Exercise catalog id** (Program, Set, and reference maxes all
   link to that catalog); `maxes` and `targets` are keyed by it.
-- **MINIMAL-PATH shape (as actually built on the existing models).** It differs on
-  purpose from the fuller shape in the Phase 10/11 prompts: `targets[exercise_id]` is a
-  RESOLVED absolute weight (straight from the athlete's `Program`), so
-  `session_exercises` omits `target_weight_percent`. When percent-of-max programming
-  arrives, that same `targets` number gets computed server-side (percent × reference
-  max) and the tablet code does not change. This is the one place the minimal path and
-  the full contract diverge — keep them in sync here.
+- **`targets` are pounds, worked out by the server.** A plan stores a percent; the server
+  multiplies it by the athlete's reference max (`services/plan_resolution.py`). The tablet
+  only reads the answer.
 - `has_data` = the athlete has ≥1 completed `Set` in THIS session (drives `is_makeup`).
 - An exercise the athlete has no reference max for simply has **no key** in `maxes` —
-  that's the "no max on file" case the Phase 11 inline-entry prompt fills.
+  that's the "no max on file" case, and there's no target for it either.
 - **No active session →** `{ "session_id": null, "label": null, "roster": [], "session_exercises": [] }`.
 
 :::::
@@ -69,12 +67,12 @@ Not MQTT, but the same data contract, so they live here too.
 {
   "session_id": 1,
   "athlete": { "id": 4, "first_name": "Jordan", "last_name": "Lee", "nickname": "" },
-  "current_exercise_id": 1,          // SUGGESTED current = first movement not yet complete (Program.id order)
+  "current_exercise_id": 1,          // SUGGESTED current = first movement not yet complete
   "movements": [
     { "exercise_id": 1, "name": "Back Squat",
       "barbell": true,               // lifted on a barbell (Exercise.barbell, kept by us): the plate loader shows only for these
       "planned_sets": 5, "target_reps": 3,
-      "target_weight_lbs": 225.0,    // the PRESCRIPTION from Program (never changes here)
+      "target_weight_lbs": 225.0,    // the PRESCRIPTION: the plan's percent of their max (never changes here)
       "last_weight_lbs": 230.0,      // actual load of the newest non-false set THIS session (null if none) — the next-set default
       "velocity_zone_min": 0.5, "velocity_zone_max": 0.8,
       "completed_sets": 2, "false_sets": 0,
@@ -89,9 +87,9 @@ Not MQTT, but the same data contract, so they live here too.
   ]
 }
 ```
-- Fetched when an athlete **checks in** at a rack (Phase 11 Step 2), and again after each of their sets completes. **Derived per request** from the athlete's `Program` rows + their completed `Set` rows this session — **no new tables**.
-- **`target_weight_lbs` vs `last_weight_lbs` (the weight seam):** `target_weight_lbs` is the coach's prescription (`Program`, `NOT NULL`, untouched by the tablet). `last_weight_lbs` is what the athlete ACTUALLY last lifted this session (newest non-false `Set.weight_lbs`, `null` before their first set). The tablet defaults the next set's load to `last_weight_lbs ?? target_weight_lbs`, so an on-the-fly weight change carries forward across sets, reloads, and rack moves **within the session** — while the prescription stays clean. **TrainingSession-scoped:** a prior session's loads are never read, so each session starts at target. (A local, unsaved numpad edit takes precedence over both until the set is created.)
-- **`movements` order = `Program.id`** (the athlete's program-creation order = intended workout order). The server order never changes; the tablet may float an *in-progress* movement to the top presentationally only (see SPEC Phase 11 Step 2).
+- Fetched when an athlete **checks in** at a rack and again after each of their sets completes. **Worked out per request** from the plan their Training Group is on + their completed `Set` rows this session.
+- **`target_weight_lbs` vs `last_weight_lbs` (the weight seam):** `target_weight_lbs` is the coach's prescription, untouched by the tablet. `last_weight_lbs` is what the athlete ACTUALLY last lifted this session (newest non-false `Set.weight_lbs`, `null` before their first set). The tablet defaults the next set's load to `last_weight_lbs ?? target_weight_lbs`, so an on-the-fly weight change carries forward across sets, reloads, and rack moves **within the session** — while the prescription stays clean. **TrainingSession-scoped:** a prior session's loads are never read, so each session starts at target. (A local, unsaved numpad edit takes precedence over both until the set is created.)
+- **`movements` order** is the order the coach put them in on that day of the plan. The tablet may float an *in-progress* movement to the top of its own list only.
 - **`next_set_number` is the source of truth for `set_number`** on `POST /api/sets/` — NOT a client counter, so numbering stays correct across rack moves + supersets.
 - **`completed_sets`** counts non-false `Set` rows for that athlete/exercise this session; **`false_sets`** counts false ones. `status` = `complete` once `completed_sets >= planned_sets`.
 - **`current_exercise_id`** is a suggestion only; the athlete may pick any movement.
@@ -154,7 +152,7 @@ Body: `{ "athlete": 4 }`. Writes an append-only `RackCheckIn`, making THIS rack 
 { "session_id": 1, "athlete": { "id": 4, "first_name": "Jordan", "last_name": "Lee", "nickname": "" }, "rack_number": 3 }
 ```
 - No active session → `400`. Unknown athlete, or athlete not on the session roster → `404`.
-- Called when an athlete taps in on the rack's check-in screen (Phase 11 Step 2). This is the ONE thing that "moves" an athlete to a rack; a later NFC tap would shortcut into the same call.
+- Called when an athlete taps in on the rack's check-in screen or their wristband is recognised. This is the ONE thing that "moves" an athlete to a rack.
 
 :::::
 
@@ -206,7 +204,7 @@ base station.
 
 :::::{dropdown} `POST /api/sets/` — start a set (create)
 :name: mc-set-create
-Called when a set STARTS (Phase 11 Step 3). The server returns the created `Set` incl. its `id`, kept for the complete POST at set end.
+Called when a set STARTS. The server returns the created `Set` incl. its `id`, kept for the complete POST at set end.
 ```json5
 {
   "session": 1,          // session_id from GET /api/sessions/active/
@@ -220,7 +218,7 @@ Called when a set STARTS (Phase 11 Step 3). The server returns the created `Set`
 }
 ```
 - `weight_lbs` and `is_makeup` are set HERE (at create), not at complete.
-- `node` may be omitted (nullable) — the set still saves, but then the `set_complete`/`athlete_checkin` broadcasts (which need `node.rack_number`) don't fire.
+- `node` may be left out: the rack has no sensor, and the reps are typed in by hand at the end.
 - A sensor-backed start with no `rack_number` returns `400`; a node no longer
   assigned to that rack returns `409 node_assignment_changed` and creates no set.
 
@@ -372,7 +370,7 @@ older rows are pruned opportunistically when a new command arrives. The same
   it counts in sets and reps done and is never a record. `POST /api/sets/` from a rack with no sensor
   is allowed for the same reason; a rack whose linked sensor can't be used is still refused.
 - **`is_makeup` isn't in this body either.** Like `weight_lbs`, it's set at set
-  *creation* (`POST /api/sets/`, Phase 7/11) based on whether the selected
+  *creation* (`POST /api/sets/`) based on whether the selected
   athlete already has data for the session — it just rides along on the `Set`
   row from that point on. Nothing about the batch-complete shape above changes
   for a makeup set.
@@ -402,8 +400,12 @@ advance, so there is nothing to store.
   "revision": 12,                    // newest MonitoringEvent id — compare against
                                      // the MQTT invalidation to know if you're stale
   "generated_at": "2026-07-25T06:10:53Z",
-  "session": { "id": 3, "label": "Thursday — Lower + Push", "started_at": "…" },
-                                     // `id` only with ?details=true; null if no live session
+  "session": { "id": 3, "label": "Lower + Push", "started_at": "…",
+               "coaches": [{ "id": 7, "name": "Maria Reyes", "role": "head" }] },
+                                     // `id` and `coaches` only with ?details=true; null if no live session.
+                                     // `coaches` (spec 17): who runs the room, from the groups of the root's
+                                     // and every joined session's programs (or their athletes' groups),
+                                     // head first, each coach once; [] when none of them has a coach
   "summary": {
     "participant_count": 4,
     "athletes_with_sets": 2,
@@ -461,7 +463,7 @@ empty, HTTP is still 200 — the wall has to render something before the day sta
 
 :::::{dropdown} `PATCH /api/sessions/{id}/` — end a training day
 
-**There is no `sessions/{id}/end/` route.** Ending a day IS this PATCH — it
+**There is no `sessions/{id}/end/` route.** Ending a session IS this PATCH — it
 already meant "set the end time", so a second route would be two ways to do one
 thing. Sending `{}` (no `ended_at`) is the shorthand for "end it now".
 
@@ -473,22 +475,20 @@ than writing a second one.
 ```json5
 // PATCH /api/sessions/3/   body: {}
 {
-  "id": 3, "label": "Thursday — Lower + Push",
+  "id": 3, "label": "Lower + Push",
   "ended_at": "2026-07-25T06:24:28Z",
   "daily_report": { "id": 1, "generated_at": "2026-07-25T06:24:28Z" },
   "ended": {
-    "id": 3, "label": "Thursday — Lower + Push",
+    "id": 3, "label": "Lower + Push",
     "ended_at": "2026-07-25T06:24:28Z",
     "report_generated": true,
-    "still_open": null        // or { id, label } if data predating the P12 guard
-  }                           // holds a stack of open sessions
+    "still_open": null        // or { id, label } if another session is still open
+  }
 }
 ```
 
-`ended` exists so the UI can confirm **in words** which day ended. Before P12 the
-panel could redraw looking identical — ending the top of several stacked sessions
-instantly promoted the next — so the button appeared to do nothing while working
-perfectly every time (canon D18).
+`ended` exists so the UI can confirm **in words** which session ended. The panel once
+redrew looking identical, so the button appeared to do nothing while working every time.
 
 :::::
 
@@ -523,9 +523,9 @@ promotion the honest answer is the new block.
 
 :::::{dropdown} `GET /api/scheduled-sessions/` — the calendar
 
-A **slot** is a plan: "this program's Day 2, on the 14th". Slots are generated
-when a block is deployed — cadence picks the weekdays, `duration_weeks` says when
-to stop — and are **frozen** after that.
+A **slot** is a plan: "this program's Day 2, on the 14th". Slots are made when a coach
+schedules a Training Program: the training weekdays and the number of weeks decide the dates.
+After that they only move when a coach moves one.
 
 ```json5
 { "id": 25, "date": "2026-08-05",
@@ -534,11 +534,14 @@ to stop — and are **frozen** after that.
   "training_program_workout": 7, "workout_name": "Day 1 — Lower + Push",
   "workout_position": 1,
   "session": null,              // null = planned, nobody has created this day
-  "session_label": null, "session_started_at": null, "session_ended_at": null,
+  "session_label": null,        // the name: typed on the Calendar entry, or the session's own
+  "session_started_at": null, "session_ended_at": null,
+  "report": null,               // the finished session's report id
+  "group_names": ["Varsity"],   // every group on that session, or the slot's own
   "created_at": "..." }
 ```
 
-`session` is the field a UI reads to choose between "Create" and "Open".
+`session` is the field a screen reads to tell a Planned day from one that is set up.
 
 | Param | Effect |
 |---|---|
@@ -546,18 +549,20 @@ to stop — and are **frozen** after that.
 | `?training_group={id}` | one group's |
 | `?from=YYYY-MM-DD&to=YYYY-MM-DD` | a date window — a month view should not pull every slot ever deployed |
 | `?unrun=true` | only slots with no session yet |
+| `?coach=me` / `?coach={id}` | only slots of that coach's groups' programs (the coach lens, §2) |
+| `?set_up=true` | only slots set up and not started, whatever their date: what SESSION offers to start |
 
-> **No POST.** Slots come from deploying a block. A calendar you can hand-append
-> to drifts from the block that produced it, and "where did this extra Tuesday
+> **No POST.** Slots come from scheduling a program. A calendar you can hand-append
+> to drifts from the plan that produced it, and "where did this extra Tuesday
 > come from" is not a question worth creating.
 
 :::::
 
-:::::{dropdown} `GET|PATCH /api/scheduled-sessions/{id}/` — move a day
+:::::{dropdown} `GET|PATCH /api/scheduled-sessions/{id}/` — move or rename a day
 
-`date` is the **only** writable field: moving a slot is one date write and
-regenerates nothing. Which day runs in a slot is decided when the schedule is
-generated.
+Two fields can change: `date` and `label` (the entry's name). Moving a slot is one date
+write and regenerates nothing. Slots set up together for one session move together. Which day
+runs in a slot is decided when the schedule is generated.
 
 Moving onto a date that program already trains on is a **409** naming the clash —
 one slot per program per day is a database constraint, so it would otherwise
@@ -569,12 +574,18 @@ are separate things.
 
 :::::
 
-:::::{dropdown} `POST /api/scheduled-sessions/{id}/session/` — turn a plan into a real day
+:::::{dropdown} `POST|DELETE /api/scheduled-sessions/{id}/session/` — set a planned day up, or undo it
 
 Creates the session, sets its roster from the group's current members, and writes
 the `SessionParticipation` row that points the group at the day this slot runs.
-Optional body: `{"label": "..."}` — otherwise the label is the day name plus the
-date.
+Both fields are optional:
+
+- `{"groups": [2, 5]}`: the groups that will be in the room together. Each one's program day on
+  that date joins the same session. Left out, the session is for this slot's group alone.
+- `{"label": "..."}`: its name. Left out, it's named after the workout: no date, day number
+  or groups in it.
+
+`DELETE` undoes a setup that hasn't started, and the day goes back to Planned.
 
 > ⚠️ **CREATE IS NOT START.** The session comes back with `started_at: null`. It
 > holds no racks and captures no check-ins until someone starts it — that is the
@@ -593,10 +604,28 @@ making a second one. Two taps on a calendar must not produce two Thursdays.
 > meaning should not rest on subtle differences in the body. Ending stays the
 > PATCH; starting is this.
 
-- Refuses (**409**) while another day is running, naming it — same reason as
-  `POST /api/sessions/`: the racks follow the active session.
+- Refuses (**409**) while another session is running, naming it, unless the coach chose to join it:
+  `{"join": 12}`, the running session's id. Then this one starts too, on the same racks and live
+  room, and keeps its own plan, roster and report.
 - Already started → **200**, unchanged. The caller wanted it running.
 - Already ended → **409**. Its report is frozen; reopening would make that a lie.
+
+:::::
+
+:::::{dropdown} `GET /api/sessions/` — every Training Session, with its state
+
+Coaches only. Live first, then Ready, then finished (newest first), 30 a page (`?page=`).
+`?state=ready|live|complete` and `?coach=me|{id}` narrow it (anything else is a `400`).
+
+```json5
+{ "count": 41, "next": "…?page=2", "previous": null,
+  "results": [ { "id": 12, "label": "Morning Lift", "kind": "planned", "state": "ready",
+                 "date": "2026-12-27",       // its Calendar day; null for a Quick Training Session
+                 "started_at": null, "ended_at": null, "joined_to": null,
+                 "assigned": true, "coaches": [] } ] }         // the coach lens, below
+```
+
+A finished session's numbers are on `GET /api/reports/`.
 
 :::::
 
@@ -605,7 +634,7 @@ making a second one. Two taps on a calendar must not produce two Thursdays.
 Body: `{ "label": "Monday — Upper", "athletes": [4, 7, 9] }`. **`athletes` is
 required and must not be empty** — a training day with nobody in it is refused.
 
-> ⚠️ **ONE OPEN DAY AT A TIME (P12).** A second open session is a **409** naming
+> ⚠️ **ONE ROOM AT A TIME.** Starting one this way while another is open is a **409** naming
 > the one already open, so the caller can offer "end that one first":
 >
 > ```json5
@@ -614,11 +643,8 @@ required and must not be empty** — a training day with nobody in it is refused
 >   "detail": "End 'Monday' before starting another day." }
 > ```
 >
-> There is **no `force` override.** `_active_session()` is last-one-wins and the
-> racks follow it, so a second open session did not error — it silently became the
-> one athletes checked into, their sets landed on a session with no participants,
-> and the day's report came out wrong while every tablet looked normal. An
-> override would just move that quiet corruption behind a flag.
+> There is **no `force` override**, because the racks follow the running session. A session
+> planned on the Calendar can overlap the running one by joining it (`…/start/`, above).
 
 **Still open by design:** what should happen to a day left open overnight.
 Auto-closing writes an immutable `DailyReport` with nobody watching, so it is not
@@ -661,7 +687,7 @@ and history tabs sit side by side and a coach flips between them.
       "avg_velocity": 0.71, "peak_velocity": 0.88,
       "ended_at": "...",
       "rack_number": 2,               // from the set's NODE — `Set` has no rack
-      "session": { "id": 12, "label": "Thursday — Lower + Push" },
+      "session": { "id": 12, "label": "Lower + Push" },
       "reps": [ { "rep_number": 1, "mean_velocity": 0.75,
                   "peak_velocity": 0.9, "duration_ms": 700 } ],
       "reps_truncated": false,        // true past 100 reps in one set
@@ -705,6 +731,7 @@ a parallel set of endpoints:
 |---|---|
 | `GET /api/reports/` | every finished day, newest first |
 | `GET /api/reports/?athlete={id}` | only days that athlete took part in |
+| `GET /api/reports/?coach=me` | only sessions that are the caller's (the coach lens, §2); every row also carries `assigned` and `coaches`, who runs its groups **now** |
 | `GET /api/reports/{id}/` | one day in full |
 | `GET /api/reports/{id}/?athlete={id}` | that day through one athlete's lens |
 | `GET /api/reports/{id}/pdf/` | the same day as a printable PDF (`?athlete=` also works) |
@@ -713,6 +740,10 @@ Reports read from a **frozen snapshot**, never from live tables — so a report
 says what was true on the day it was generated even after programs or maxes
 change later. The PDF renders from that same snapshot, so print and screen can
 never disagree.
+
+`session.coaches` (spec 17) is who ran the day, `[{id, name, role}]`, frozen when it
+ended: later changes to the group's coaches or their names don't touch it. A report
+frozen before then has `[]`.
 
 :::::
 
@@ -745,10 +776,44 @@ The hierarchy these serve: a **TrainingGroup** (`TrainingGroup`) trains a **plan
 (`TrainingBlock`). Plans store a **percent**, never pounds — the weight is worked
 out per athlete from their reference max at read time ({doc}`database-tables`).
 
-> **Route names lag the model names.** `training-blocks/` is the template and
-> `workouts/` is a day inside one, because these URLs were bent to fit the coach
-> client that already existed rather than reshaping its code. Scheduled for
-> renaming in P9; see the P9 rename list.
+> `training-blocks/` is the template and `workouts/` is a day inside one.
+
+:::::{dropdown} The coach lens: `?coach=me` and `assigned` / `coaches` on every list (spec 17)
+
+Five lists take the lens the training blocks already had: `GET /api/training-groups/`,
+`/api/training-programs/`, `/api/scheduled-sessions/`, `/api/reports/` (the finished
+training sessions) and a coach's `/api/athletes/`.
+
+| Param | Effect |
+|---|---|
+| *(none)* | everything, as before |
+| `?coach=me` | only the caller's: groups they're on, those groups' programs and Calendar days, sessions running those programs, athletes in those groups |
+| `?coach={id}` | the same for another coach (an unknown id: an empty list) |
+| anything else | `400 {"error": "coach must be a coach id or 'me'"}` |
+
+Every item on those lists also carries two fields, worked out each time (never stored):
+
+```json5
+{ "...": "the item as before",
+  "assigned": true,                   // to the caller, with or without ?coach
+  "coaches": [ { "id": 2, "name": "Maria Reyes", "nickname": "Coach Rey", "role": "head" },
+               { "id": 5, "name": "Ann Adams", "role": "assistant" } ] }
+```
+
+- `nickname` is sent only for a coach who has given one (spec 20.1).
+- `coaches`: head first, then assistants, each by name; each person once (as head if they
+  head any of the groups). An athlete's are the coaches of every group they're in; a
+  program's and a Calendar slot's, its group's; a session's, the groups of its own programs
+  (a joined session's own, never the one it joined), or for a session with no program, the
+  groups its athletes are in.
+- **Groups** already had `coaches` (rows with `coach`, `coach_name`, `role`); they gain only
+  `assigned`, and the rows now come head first, then by name.
+- `assigned` was called `mine` before v0.20.1. Both are sent for one release, so a screen opened
+  before a school's update keeps working; then `mine` goes.
+- **A lens, never a fence.** Nothing is refused because of whose it is; every item opens for
+  every coach. Each list costs the same number of queries however long it is.
+
+:::::
 
 :::::{dropdown} `GET|POST /api/training-groups/` — TrainingGroups
 
@@ -757,14 +822,17 @@ A TrainingGroup is a *subset* of the gym that trains together, not everyone on f
 ```json5
 { "id": 4, "name": "Varsity Football", "athlete_count": 12,
   "coaches": [
-    { "id": 1, "coach": 2, "coach_name": "sarah", "role": "head" },
+    { "id": 1, "coach": 2, "coach_name": "Sarah Cole", "role": "head" },
     { "id": 2, "coach": 5, "coach_name": "mike",  "role": "assistant" }
   ],
-  "head_coach": { "id": 2, "name": "sarah" } }
+  "head_coach": { "id": 2, "name": "Sarah Cole" } }
 ```
 
-> ⚠️ **BREAKING (P11):** the single `coach` field is **gone**. A real weight room
-> puts several staff on one group, and one field could only name one of them.
+A coach is named by `display_name` (`services/coach_names.py`, spec 17): "First Last" when
+either is set, else the username, as `mike` above. `coach_name`, `head_coach.name`, a
+training block's `coach_name`, the Coaches page and the coach directory all use it.
+
+> There is no single `coach` field: a real weight room puts several staff on one group.
 > Read `coaches` for the list, or `head_coach` when a screen needs one name —
 > `head_coach` is **nullable**, so don't assume it's there.
 
@@ -779,16 +847,19 @@ never what someone meant to make.
 |---|---|---|
 | `GET` | — | The staff list |
 | `POST` | `{"coach": 4, "role": "assistant"}` | Add someone. `role` defaults to `assistant`. Adding a coach already listed changes their role instead of erroring. |
-| `PATCH` | `{"coach": 4, "role": "head"}` | Change a role. A coach not already listed is a `404`, not a silent add. |
+| `PATCH` | `{"coach": 4, "role": "head"}` | Change a role. A coach not already listed is a `404`, not a silent add, and the head stays where it was. |
 | `DELETE` | `{"coach": 4}` | Remove someone. Removing the last one is allowed — the group reports `head_coach: null`. |
+
+**Only an active coach can be added or given a role** (spec 17): an athlete's login, a
+deactivated coach, a login attached to nothing or an unknown id is `400`, and nothing
+changes. `DELETE` takes any login, so a row that should never have been made can come off.
 
 **One head at a time.** Naming a new head demotes the incumbent to assistant, on
 both the add and the role-change path, so "make Mike the head" is a single call
 and can never leave two heads behind.
 
 > ⚠️ **This list is a statement, not a permission.** Nothing consults it when
-> deciding whether a write is allowed — `IsCoach` still means "is authenticated",
-> exactly as before. That is the canon's filter-not-fence decision. Recording who
+> deciding whether a write is allowed: any coach can open and change any group. Recording who
 > runs what is useful on its own, and enforcement can be layered on later without
 > undoing any of this. A test asserts the current non-enforcement on purpose, so
 > that adding a boundary is a deliberate change rather than a broken build.
@@ -811,8 +882,11 @@ past sessions and sets stay attached to whatever they ran under.
 ```json5
 { "id": 1, "name": "Fall Strength", "duration_weeks": 8,
   "cadence_days_of_week": "Mon,Wed,Fri",
-  "coach": 2, "created_at": "...", "updated_at": "..." }
+  "coach": 2, "coach_name": "Sarah Cole", "created_at": "...", "updated_at": "..." }
 ```
+
+`coach` is who made it (the `?coach=` lens filters on it); `coach_name` is their name,
+or username when they haven't given one (spec 17).
 
 `updated_at` moves whenever a coach edits a day or a row **inside the block**. It
 does **not** move when someone edits a program deployed from it — a program is a
@@ -837,9 +911,6 @@ Filters combine: `?coach=me&category=2` is "my off-season blocks".
 
 PATCH accepts `name`, `categories`, `duration_weeks`, `cadence_days_of_week`.
 The days and rows *inside* the block have their own routes (below).
-
-This route exists because categories would otherwise be write-once: every block
-created before P11 has no labels, and a create-only API could never give it any.
 
 > ⚠️ **No DELETE, on purpose.** Nothing in the product deletes a whole block, and
 > the filter-not-fence reasoning above partly rests on that. Adding one is a real
@@ -928,7 +999,11 @@ mid-flight. It is also idempotent and cannot leave a gap or a duplicate.
 Deploying **copies** the template's rows down rather than pointing at them, so
 editing the template next season cannot rewrite what this TrainingGroup already trained.
 `training_block` may be **null** — a one-off plan is a permanent first-class path,
-not a shim (D6).
+not a workaround. Creating a program puts nothing on the Calendar: a coach previews the
+dates (`…/schedule-preview/`) and then schedules it (`…/schedule/`).
+
+A program's own days and movements are edited the way a block's are, on the same routes under
+`/api/training-programs/{id}/`. It changes that program only, never the block.
 
 :::::
 
@@ -945,7 +1020,7 @@ This is what lets one session hold several TrainingGroups on different plans.
 :::::{dropdown} `GET|PUT|DELETE /api/athletes/{id}/program/` — one athlete's plan
 
 **Reads as "this athlete's program"; underneath it is TrainingGroup membership**, because
-a plan belongs to a TrainingGroup (D12/D13). `PUT { "workout_program_id": 3 }` puts them
+a plan belongs to a TrainingGroup. `PUT { "workout_program_id": 3 }` puts them
 in that program's TrainingGroup; `DELETE` takes them out of the TrainingGroups currently
 prescribing to them, leaving plan-less TrainingGroups alone.
 
@@ -990,11 +1065,11 @@ this says otherwise.
 
 `multipart/form-data`. **Preview writes nothing**; import re-checks and then saves
 all-or-nothing. Which of three sheets was uploaded is detected from the **column
-names** (D16) — the client never declares it.
+names** — the client never declares it.
 
 | Sheet | Detected by | Required columns |
 |---|---|---|
-| `roster` | `athlete_name`, no `exercise` | `athlete_name` |
+| `roster` | `first_name` or `athlete_name`, no `exercise` | one of the two (`last_name`, `nickname`, `nfc_tag_id`, `notes` and `training_group` are optional) |
 | `reference_max` | `athlete_name` + `exercise` | + `max_lbs` **or** `weight_lbs` |
 | `plan` | `workout_name` | `workout_name`, `exercise`, `position`, `sets`, `reps`, `target_percent` |
 
@@ -1021,7 +1096,7 @@ reference-max machinery every prescribed weight depends on.
   "created": 1 }                                  // import only, and only when clean
 ```
 
-**`rows` is present even when `errors` is non-empty** (D17) — that is what lets the
+**`rows` is present even when `errors` is non-empty** — that is what lets the
 coach screen show the sheet back with the bad cells marked instead of refusing the
 file. Status is `400` whenever `errors` is non-empty, `200` otherwise.
 
@@ -1031,7 +1106,7 @@ would outrank the athlete's real tested number and drag every other target down
 with it. Ambiguous names (`ambiguous_athlete`) carry `candidates` instead of
 `suggestions`.
 
-#### `corrections` — answering "who did you mean?" (D17d)
+#### `corrections` — answering "who did you mean?"
 
 A JSON string sent alongside the **same file**, so a misspelling is fixed on
 screen rather than by editing the spreadsheet and uploading again:
@@ -1063,12 +1138,13 @@ answer it just asked for.
 
 ## 4. Sign-in and accounts
 
-Every reply here is marked `Cache-Control: no-store` where it carries a secret. Wrong tries are slowed down on the remote server: 10 wrong in a minute from one address returns `429` `{"code": "too_many_attempts"}`.
+Every reply here is marked `Cache-Control: no-store` where it carries a secret. Wrong tries are slowed down on the remote server: past a limit the answer is `429` `{"code": "too_many_attempts"}`, for a password with a small sum to work out first, and after 300 wrong passwords in a day `429` `{"code": "too_many_today"}`. The numbers are in {doc}`security`.
 
 School-access refusals keep the server's plain `detail` sentence and a machine-readable `code`:
 `401 account_paused` when a paid school's over-limit clock has paused that login, and `401
 school_inactive` when an unpaid trial's 14-day bonus has ended for an athlete or shared rack
-login. Coaches can still sign in, refresh and read while their school is inactive. A coach's
+login. `401 account_archived` is sign-in only: a coach deactivated the athlete
+and the password was right (a wrong one gets the same answer as any wrong sign-in). Coaches can still sign in, refresh and read while their school is inactive. A coach's
 blocked write returns `409` with the same `school_inactive` code, so the coach is not signed out;
 `POST /api/usage/requests/`, notice dismissal and their own password change stay available.
 
@@ -1079,13 +1155,12 @@ blocked write returns `409` with the same `school_inactive` code, so the coach i
 
 // 200
 { "access": "<jwt>", "refresh": "<jwt>",
-  "must_change_password": false,
   "role": "athlete",            // "administrator", "coach" or "athlete"
   "athlete_id": 4, "athlete_name": "Jordan Lee" }   // athletes only
 ```
 - A login attached to neither a coach profile nor an athlete is refused here with `401`, code `no_role`, instead of getting a token every route would refuse.
 - An athlete's renewal token lasts **30 days**, a coach's 7. The access token lasts 8 hours.
-- `must_change_password` is also inside the access token, so a screen can send a coach with a temporary password straight to the change-password screen.
+- A coach whose temporary password was switched off when login links and codes came in (spec 17 Phase 4) gets the same `401` as a wrong password: no password works until an administrator gives them a reset link or code.
 
 :::::
 
@@ -1103,9 +1178,13 @@ blocked write returns `409` with the same `school_inactive` code, so the coach i
 
 :::::{dropdown} `GET /api/auth/me/` — who am I
 ```json5
-{ "username": "jlee", "is_staff": false, "must_change_password": false,
+{ "id": 12, "username": "jlee", "first_name": "", "last_name": "", "name": "jlee",
+  "is_staff": false,
   "role": "athlete", "athlete_id": 4, "athlete_name": "Jordan Lee" }
 ```
+- `id` is the login's own id (spec 17 Phase 3): the coach's screens mark that coach "(you)" in a coaches line.
+- `first_name`, `last_name`, `name` are the login's own (spec 17); `name` is "First Last", or the username when both are empty. An athlete's name is `athlete_name`, from their athlete record.
+- `PATCH {"first_name": "Maria", "last_name": "Reyes", "nickname": "Coach Rey"}` sets a coach's own name and returns "who am I", which carries a coach's `nickname` too (spec 20.1: at most 60 characters, shown only where a group's coaches are named). Any may be left out or empty; spaces around them are dropped; at most 150 characters each (`400` with the field). Coaches only (`403` for an athlete or the common login); it changes the signed-in login and nobody else's.
 
 :::::
 
@@ -1113,7 +1192,7 @@ blocked write returns `409` with the same `school_inactive` code, so the coach i
 ```json5
 { "current_password": "…", "new_password": "…" }
 ```
-- `204` on success, and the "must change password" flag is cleared.
+- `200` with a fresh `{access, refresh}`: the new password signs out every other sign-in, this one's included (spec 18). From the account menu only; there is no forced change any more (spec 17 Phase 4).
 - `400` with `current_password` (wrong) or `new_password` (the same as the old one, or too weak) as the field.
 
 :::::
@@ -1123,8 +1202,9 @@ blocked write returns `409` with the same `school_inactive` code, so the coach i
 // GET
 { "setup_required": true, "setup_code_pending": true }
 
-// POST: the first administrator
-{ "username": "coach", "password": "…", "setup_code": "K7MQ-2XPR" }
+// POST: the first administrator (first_name and last_name optional, spec 17)
+{ "username": "coach", "password": "…", "setup_code": "K7MQ-2XPR",
+  "first_name": "Maria", "last_name": "Reyes" }
 
 // 201: signed straight in
 { "access": "<jwt>", "refresh": "<jwt>" }
@@ -1134,61 +1214,161 @@ blocked write returns `409` with the same `school_inactive` code, so the coach i
 
 :::::
 
-:::::{dropdown} `GET|POST /api/coaches/` — list or create coach logins
+:::::{dropdown} `GET /api/coaches/` — the coach logins, and who is invited
 ```json5
-// GET: a list of these. POST returns one, with the temporary password
-{ "id": 7, "username": "asst", "is_active": true, "is_staff": false,
-  "must_change_password": true, "date_joined": "2026-10-20T14:02:11Z",
-  "temporary_password": "…" }    // POST and reset only, shown once
-
-// POST request (password optional: one is made if left out)
-{ "username": "asst", "password": "" }
+{ "coaches": [
+    { "id": 7, "username": "asst", "first_name": "Jordan", "last_name": "Lee", "name": "Jordan Lee",
+      "is_active": true, "is_staff": false, "email": "jordan@school.example",
+      "reset_way": "hand_over",                     // how their password is reset
+      "is_paused": false,                           // true while the school is over its Coach Accounts and this one can't sign in
+      "needs_reset": false,                         // no password works: give them a reset
+      "reset_code": { "id": 31, "expires_at": "2026-10-09T23:10:00Z" } } ],   // or null; never the code
+  "invited": [                                       // new-coach codes nobody has used yet
+    { "id": 30, "label": "Maria Reyes", "first_name": "Maria", "last_name": "Reyes",
+      "email": "", "expires_at": "2026-10-09T23:10:00Z" } ] }
 ```
-- Lists only logins with a coach profile, so athletes never show up here.
+- Lists only logins with a coach profile, so athletes never show up here. Coaches are no longer made here (`POST` is `405`): they are invited with a login link or code (spec 17 Phase 4).
+- The same for every administrator who asks. Nothing in it says who was an administrator first (spec 17.1).
+- `reset_way`: `hand_over` (a coach: a link or code to pass on), `by_email` (an administrator, online: only to their own email), `no_email` (they keep none), `on_server` (an administrator on a local install) or `null` (deactivated).
+- `needs_reset`: an active coach login with no usable password, which is what a temporary password became when login links and codes shipped (migration 0064).
 
 :::::
 
-:::::{dropdown} `PATCH /api/coaches/{id}/` — switch a coach off, or make them an administrator
+:::::{dropdown} `POST /api/coaches/invite/` — a login link or code for a new coach (spec 17)
 ```json5
-{ "is_active": false }      // and/or "is_staff": true
+// request: the name (either part may be empty, not both); email optional, online
+{ "first_name": "Maria", "last_name": "Reyes", "email": "maria@school.example" }
+
+// 201: the secret, this once. Never kept by the browser (Cache-Control: no-store).
+// Online it is "link"; on a local install "code" instead, and never "sent"
+{ "id": 30, "link": "https://<school>/coach/login-link#<lookup>.<secret>", "expires_at": "2026-10-09T23:10:00Z",
+  "sent": true }                 // only when an email was asked for; false + "detail" if it didn't go
+{ "id": 30, "code": "K7QM-4TXP", "expires_at": "2026-10-09T23:10:00Z" }
 ```
-- Returns the coach, as above. `400` for switching off or demoting yourself, or for removing the last active administrator.
+- `<school>` is the address in the school's settings, whatever address the request came to.
+- It works once, for 24 hours. Whoever uses it chooses a username and password and becomes a coach, never an administrator.
+- `400` without a name, or (with `email`) code `bad_address` / `email_not_sent` before anything is made. `409` code `subscription_limit` past the Coach Accounts; `409` code `too_many_invitations` when 20 are unused already.
 
 :::::
 
-:::::{dropdown} `POST /api/coaches/{id}/reset/` — a new temporary password
-No body. Returns the coach with a new `temporary_password`, and they must change it at their next sign-in.
+:::::{dropdown} `POST|PATCH|DELETE /api/coaches/codes/{id}/` — one invitation or reset (spec 17)
+```json5
+// POST (an invitation): its link again. The one on screen is sent back as it is if it still
+// works; otherwise a fresh one (same id) and the old one stops. Emailed when "email" is given.
+{ "link": "https://…#…", "email": "maria@school.example" }     // both optional; "code" on a local install
+// 201: as invite
+
+// PATCH (an invitation): keep, change or clear ("") its email, sending nothing
+{ "email": "maria@school.example" }   // 200 { "email": "…" }
+
+// DELETE (an invitation or a reset)
+{ "cancelled": true }                 // false: it had been used, cancelled or had run out
+```
+- `404` for an invitation that was used or cancelled.
+- A reset for someone who was an administrator before you: `403` `not_yours_to_change`, as below. An administrator's reset that was sent by someone who was one before you: `403` `sent_by_another`. One that is already over is `{ "cancelled": false }`.
+
+:::::
+
+:::::{dropdown} `GET /api/coaches/directory/` — who can be picked (spec 17)
+```json5
+[ { "id": 3, "name": "Ada Admin" }, { "id": 7, "name": "Jordan Lee" }, { "id": 9, "name": "sam" } ]
+```
+- Any coach or administrator; `401` signed out, `403` for an athlete or a login attached to nothing.
+- Active coach logins only, sorted by name. An id and a name and nothing else: no username beyond the fallback, no status, no administrator flag.
+
+:::::
+
+:::::{dropdown} `PATCH /api/coaches/{id}/` — switch a coach off, make them an administrator, keep their email
+```json5
+{ "is_active": false }      // and/or "is_staff": true, and/or "email": "…" ("" clears it)
+```
+- Returns the coach, as above. `400` for switching off or demoting yourself.
+- `403` with a `code` when it isn't yours to change, and nothing changes (spec 17.1): `not_yours_to_change` (it was an administrator before you were, whether or not it is now: "You can't change this login. Your account hasn't been an administrator as long as theirs."; the same sentence for every such refusal, here and on a reset), `own_email_only` (another administrator's email). A field sent with the value it already has isn't a change.
+- The founding administrator is emailed when who is an administrator changes (online).
+- Switching off a coach who is **head** of any group is `409`, code `heads_groups`, with every group's name in `groups` and in the sentence: "Maria Reyes is head coach of Receivers and Varsity Football. Hand those groups to another coach first." Nothing changes. Otherwise they come off every group they assisted and any unused reset of theirs is cancelled, in the same transaction; switching them back on puts them on no group and brings no old one back (spec 17).
+
+:::::
+
+:::::{dropdown} `POST /api/coaches/{id}/reset/` — a reset link or code for that coach (spec 17)
+```json5
+// request: both optional. "link" ("code" on a local install) is the one on screen, sent as it is if it still works
+{ "email": "jordan@school.example", "link": "https://…#…" }
+
+// 201: as invite
+{ "id": 31, "link": "https://…#…", "expires_at": "2026-10-09T23:10:00Z" }
+```
+- Their older reset stops. Their password is untouched until the new one is used, so a reset pressed on the wrong row locks nobody out. An address given is kept on their login once the email goes.
+- `409` for a deactivated coach ("Reactivate them first"). `400` for your own login.
+- **Another administrator's** is only ever emailed to the address they keep: `201` is `{ "id", "expires_at", "sent": true }`, never the link. `403`: `reset_on_server` (a local install), `no_email_on_file`, `own_email_only` (a different address was sent), `not_yours_to_change`. `409` `sent_by_another`: a link from an administrator before you still works. `400` `email_not_sent`: nothing is left waiting.
+
+:::::
+
+:::::{dropdown} `POST /api/auth/coach-link/lookup/` and `…/redeem/` — a coach opens their login link (spec 17, remote only)
+```json5
+// lookup: what is it for? Nothing is spent. The page sends only what follows the # in the address
+{ "link": "<lookup>.<secret>" }
+// 200
+{ "kind": "new", "first_name": "Maria", "last_name": "Reyes" }    // or
+{ "kind": "reset", "username": "jlee" }
+
+// redeem: use it
+{ "link": "<lookup>.<secret>", "password": "…",
+  "username": "mreyes", "first_name": "Maria", "last_name": "Reyes" }   // username and name: new only
+// 201: what signing in gives
+{ "access": "<jwt>", "refresh": "<jwt>", "role": "coach" }
+```
+- Open (no sign-in) and never kept by the browser. Counted with the athletes' links: 10 wrong a minute from one address, and 10 wrong a minute at one link from anywhere, then `429`.
+- **Every link that doesn't work** (wrong, expired, used, cancelled, never made, an athlete's, a reset for a coach since switched off) gets the same `404` from both: code `link_does_not_work`.
+- Which kind it is comes from the server's own row. Nothing sent with it can turn a reset into an invitation or name another login.
+- A taken username or a weak password: `400` with `fields`, and the link still works. "Taken" ignores capitals, accents and full-width letters, and a username may only use the letters A to Z (accents allowed), so one that only looks like another coach's is refused. The athletes' login link has the same rule.
+- A paused coach's reset is used (the password is set), and the sign-in after it is refused `403` code `account_paused`. Past the Coach Accounts: `409` `subscription_limit`, link unused. An inactive school: `409` `school_inactive`.
+- A new coach is never an administrator, whatever is sent. A reset sets that coach's password and signs out their other sign-ins; their id, username, groups and blocks are unchanged.
+
+:::::
+
+:::::{dropdown} `POST /api/auth/code/check/` and `POST /api/auth/code/` — a coach types their login code (spec 17, local only)
+The same two steps with `"code": "k7qm 4txp"` in place of `link` (case, spaces and dashes don't matter), and the same rules, except:
+- a code that doesn't work gets `400` code `code_does_not_work`: "That code doesn't work. Check it, or ask an administrator for a new one.";
+- guessing is slowed by the web server's sign-in limit.
 
 :::::
 
 ## 5. Remote: athletes and sensors
 
-The join and sensor routes are **remote only**: a local install answers `404`. The login-link routes exist on both installs, but only the remote screens use them, and a local install sends no email.
+The join and sensor routes are **remote only**: a local install answers `404`. So are the routes that make and use a login link; removing a login (`DELETE …/login/`) works on both.
 
 :::::{dropdown} `GET|POST|DELETE /api/athletes/{id}/login-link/` — make or cancel an athlete's login link
 ```json5
-// POST, no body. 201 (the coach's Copy):
-{ "link": "https://<school>/login-link#<lookup>.<secret>", "expires_at": "2026-10-23T14:02:11Z" }
+// POST. 201 (the coach's Copy). Every field may be left out:
+{ "kind": "reset",      // "login" (the default) or "reset"
+  "stop_old": true,     // reset only: switch the old password off now and sign their devices out
+  "link": "https://…" } // the one already on screen: handed back as it is if it still works and is this kind
+
+{ "link": "https://<school>/login-link#<lookup>.<secret>", "expires_at": "2026-10-23T14:02:11Z",
+  "kind": "reset", "does": "password", "password_stopped": true }
 
 // GET. 200: why a new link can't be made right now, in words for this coach, or null
 { "refusal": null }
 ```
-- The secret is after the `#`, so a browser never sends it to the server. A new link leaves earlier ones working; when any one makes a login, all of them stop. `POST …/login-link/send/` takes `{"email", "link"?}`: a `link` that still works and is this athlete's is emailed as it is, otherwise a new one is made. `409` for an archived athlete.
+- What opening it does (`does`): `create` a login (a login link for someone with none), `sign_in` and leave the password alone (a login link for someone with one; 3 days), or choose a new `password` for the same login (a reset link; 24 hours; also a login link once the password was stopped).
+- **One link waits at a time**: a newer one, of either kind, replaces it. A link is only for the login the athlete had when it was made: a new password, another login, deactivating or removing the login stops it.
+- `stop_old` acts when the link is copied or sent, not when it is used. Neither cancelling the link nor reactivating brings that password back. `password_stopped` is false if the link was used first.
+- The secret is after the `#`, so a browser never sends it to the server. `409` for a deactivated athlete.
 - `409` with code `subscription_limit` when the subscription has no room for one more athlete login. Someone who already has a login can always be given a new link.
 - `DELETE` cancels all their unused links, never their login. The send row's **Cancel unused links** (spec 13b). It works with email off and past any limit. `200`:
   ```json5
   { "cancelled": true }
   ```
-  `true` only if this request cancelled a link that could still have been used. `false` when there was none: never made, already used, run out or cancelled (or the athlete is archived). It is decided by one database update, so a link being used at the same moment is never reported cancelled. Check `login_status` to see whether someone now has the login.
+  `true` only if this request cancelled a link that could still have been used. `false` when there was none: never made, already used, run out or cancelled (or the athlete is deactivated). It is decided by one database update, so a link being used at the same moment is never reported cancelled. Check `login_status` to see whether someone now has the login.
 - `DELETE /api/athletes/{id}/login/` removes the athlete's login itself. Their sets, reps and reports stay.
-- A coach's `GET /api/athletes/` also carries each athlete's `login_status`, `login_username`, `link_expires_at` and `email` (`""` if none). Nobody else is ever sent the email.
+- A coach's `GET /api/athletes/` also carries each athlete's `login_status`, `login_username`, `password_stopped` (only a link lets them back in), the waiting link's `link_kind`, `link_sent_to` (`""` if it was copied) and `link_expires_at`, and `email` (`""` if none). With `?include_archived=true`, also `deactivated_at` and `group_ids`. Online, each of `sensors` has `node_id`, `name`, `last_seen`, `is_stale`, `battery` and `disconnected`. Nobody else is ever sent the email.
 
 :::::
 
 :::::{dropdown} `POST /api/athletes/{id}/login-link/send/` — make a login link and email it
 ```json5
 // request
-{ "email": "jordan.lee@school.example" }
+{ "email": "jordan.lee@school.example", "kind": "login", "stop_old": false, "link": "…" }   // all but email optional, as above
 
 // 201: a link was made, exactly as above. sent says whether the email service took it
 { "link": "https://<school>/login-link#<lookup>.<secret>", "expires_at": "2026-10-23T14:02:11Z",
@@ -1200,8 +1380,27 @@ The join and sensor routes are **remote only**: a local install answers `404`. T
 ```
 - Checked first, and then **nothing is made**, so an earlier link still works: `400` with code `bad_address`; `400` with code `email_not_sent` when email is off (always, on a local install) or a daily limit is used up; `409` as above.
 - Once a link is made the earlier one is cancelled, whether or not the email goes.
+- A held `link` already emailed to a different address isn't sent again: a new one replaces it.
+- The old password is stopped only when `sent` is true.
 - The email is saved on the athlete only when `sent` is true. Signing in never asks for it.
 - Daily limits: 200 emails per school and 5 per address.
+
+:::::
+
+:::::{dropdown} `DELETE /api/athletes/{id}/`, `POST …/reactivate/`, `DELETE …/for-good/` — deactivate, bring back, delete for good (both installs)
+- **Deactivate** (`DELETE /api/athletes/{id}/`): `204`. Off the roster, every group's list and count, and sessions not started. Their groups and wristband are kept, their login is switched off and a waiting link is cancelled. `409` while they are in a running Training Session.
+- **Reactivate**: `200` with the athlete. Their groups and login come back with the same password, and they rejoin sessions waiting to start for their groups. `409` code `subscription_limit` at the athlete limit, if a login would come back.
+- **Delete for good**: `204`, and it can't be undone. The name, email, login, links, groups, wristband and notes go; the sensors are let go. Sets, maxes and check-ins stay under "Deleted athlete", and finished reports never change. `409` while they are in a running session; `503` if a sensor can't be shut off, and then nothing is deleted. Every route answers `404` for them afterwards.
+
+:::::
+
+:::::{dropdown} `POST /api/athletes/{id}/sensors/{sensor id}/disconnect/` and `…/reconnect/` — stop a sensor, and let it back in
+```json5
+// 200
+{ "node_id": "ea-3f9c", "disconnected": true }
+```
+- Coaches only, remote only. The sensor keeps its owner and its token, so reconnecting needs no new code. Disconnected, it holds no rack; another of the athlete's sensors may take over.
+- `503` code `sensors_door_unavailable`: nothing changed. `409` code `sensor_needs_setup`: the broker no longer knows it.
 
 :::::
 
@@ -1224,16 +1423,18 @@ The join and sensor routes are **remote only**: a local install answers `404`. T
 // request
 { "link": "<lookup>.<secret>" }
 // 200: the page says "Hi Jordan"
-{ "athlete_name": "Jordan Lee" }
+{ "athlete_name": "Jordan Lee", "athlete_first_name": "Jordan", "athlete_last_name": "Lee", "athlete_nickname": "",
+  "does": "sign_in", "username": "jlee" }   // username: null when they have no login yet
 ```
+- Looking never uses the link up.
 - Every way a link can fail (wrong, used, expired, cancelled) is the same `404`, and counts as a wrong try.
 
 :::::
 
-:::::{dropdown} `POST /api/auth/login-link/redeem/` — use the link: make the login, sign in
+:::::{dropdown} `POST /api/auth/login-link/redeem/` — use the link, and be signed in
 ```json5
 // request
-{ "link": "<lookup>.<secret>", "username": "jlee", "password": "…" }
+{ "link": "<lookup>.<secret>", "username": "jlee", "password": "…" }   // create: both. password: only it. sign_in: neither
 
 // 201: signed straight in, same shape as sign-in
 { "access": "<jwt>", "refresh": "<jwt>", "role": "athlete",
@@ -1322,12 +1523,12 @@ Spec 16c. The link page asks one of these instead of joining when a coach, an ad
 // 201: the sensor's own login for the broker, kept in its flash
 { "username": "ea-169a84", "token": "<long random secret>", "path": "/sensors" }
 ```
-The sensor then connects to `wss://<school>/sensors` with that username and token, and may publish only under `edgeathlete/node/ea-169a84/`.
+The sensor then connects to `wss://<school>/sensors` with that username and token, and may publish only `edgeathlete/node/ea-169a84/pulse` and `…/rep`.
 
 | Refused | Status | `code` |
 |---|---|---|
 | any code that doesn't work (wrong, used, expired) | `400` | `code_does_not_work` |
-| a sensor ID that isn't valid | `400` | `bad_sensor_id` |
+| a sensor ID that isn't valid, or a name the broker keeps for itself (`django`, `admin`, any capitals) | `400` | `bad_sensor_id` |
 | the sensor belongs to another athlete | `409` | `owned_by_someone_else` |
 | the broker can't add the login right now | `503` | `sensors_door_unavailable` |
 

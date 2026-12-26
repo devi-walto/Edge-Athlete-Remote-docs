@@ -94,6 +94,8 @@ A rack makes itself. There are no numbered slots to hand out and no node IDs to 
 1. **Open the tablet.** A fresh device opens straight on **Set up this rack**. At a gym
    there is no sign-in. Online, the tablet signs in first with the school's common login
    (one login per school, for rack tablets and TVs; see {doc}`../../journal/core/remote/access`).
+   If it says there were too many wrong passwords today, sign in on the tablet as a coach,
+   sign out, then use the common login.
 2. **It makes its rack the moment the screen opens**, named with the next free name
    (*Rack 1*, *Rack 2*, …). Keep it or type another name.
 3. **Pick the sensor on this bar** from the list. A sensor already on a rack whose tablet
@@ -174,48 +176,53 @@ Its dependency (`pyusb`) installs on its own, and a failure there does not stop 
 provisioning: the browser and the kiosk still come up, with the card reader skipped and a
 message saying why.
 
-**The WT901 Bluetooth sensor is retired** (spec 10): every sensor now talks MQTT over the
+**The WT901 Bluetooth sensor is retired**: every sensor now talks MQTT over the
 base station's Wi-Fi. Provisioning no longer installs a Bluetooth agent, and re-provisioning
 an old tablet removes the old `edgeathlete-rack-agent` unit and its config.
 :::
 
 :::{dropdown} NFC reader
 
-The first NFC slice supports one USB CCID contactless reader (`2ce3:9567`) on
-Rack 1. The host Agent uses direct USB through PyUSB because rack browsers cannot
-access CCID devices. It sends one-time taps to Django through a mode-`0600` Unix
-socket; tag IDs do not cross HTTP, MQTT, URLs, or normal logs.
+One reader type is supported, a USB CCID contactless reader (`2ce3:9567`). Browsers can't
+talk to it, so the agent does, over USB. It hands each tap to the rack's own browser at
+`http://localhost:8766`, on that machine only. Tag IDs never cross MQTT, page addresses or
+the normal logs.
+
+The installer sets it up as the `edgeathlete-nfc-agent` service. Its settings are in
+`/etc/edgeathlete/nfc-agent.conf`, including the rack number it reports for:
 
 ```bash
-python3 -m venv .venv-nfc
-.venv-nfc/bin/pip install -r scripts/hardware/requirements.txt
-.venv-nfc/bin/python scripts/hardware/ccid_rack_agent.py \
-  --socket-path /run/edgeathlete/nfc-agent.sock \
-  --rack-number 1
+sudo RACK_NUMBER=3 bash scripts/rack-screen/rack-kiosk-setup.sh
 ```
 
-The invoking account must have USB access, normally through `plugdev`. Tap a tag
-on the contactless face. The Agent waits for CCID slot-change notifications and
+Tap a tag on the contactless face. The agent waits for CCID slot-change notifications and
 limits event processing to five cycles per second. A held tag creates one event;
 remove it before tapping again. After USB recovery, remove and retap the tag to
 generate a fresh notification. Unknown and off-roster tags both display
 `Wristband not recognized`. USB errors close and reopen the reader every two
 seconds until it recovers. Setting up a rack and finishing a set do not depend on NFC.
 
-Store tag mappings through a protected operator workflow or import. Use canonical
-uppercase hex without separators, never place a real tag ID in this repository or
-terminal logs. NFC Agent startup is manual until a supervised host service is added.
+Which tag is whose is kept on the athlete. Write a tag ID as uppercase hex with no
+separators, and never put a real one in the repository or a log.
 :::
 
 :::{dropdown} Firmware flashing
 
-**There is no firmware in this repository, and no `firmware/` directory.** The ESP32
-work was planned as Phases 13 and 17 and never landed here, so there is nothing to
-flash and no steps to follow. See {doc}`../../journal/timeline` for where that sits.
+The sensor's firmware is an Arduino sketch in `esp32/edge_athlete_node/`, version 2.3.5. The
+board is a Seeed XIAO ESP32-C6; `sketch.yaml` beside it sets the build up, so no options are
+needed.
 
-This is worth stating plainly rather than leaving as a promise, because every sensor
-you can currently drive is either a **Wi-Fi sensor that talks MQTT** or the **software
-simulator** (`ea-sim`). The simulator works without flashing anything.
+```bash
+cd esp32/edge_athlete_node
+cp site.h.example site.h        # then set the schools' domain in it (git ignores this file)
+arduino-cli compile
+arduino-cli upload -p <USB port>
+```
+
+Then join it to the Wi-Fi from its own setup page (it opens a network of its own when it has
+no Wi-Fi saved). See {doc}`../../journal/stack/esp32` for how it works.
+
+No sensor to hand? `ea-sim` plays one, with nothing to flash.
 :::
 
 ## When something is wrong
@@ -243,9 +250,9 @@ now creates it with `RuntimeDirectory=`, so a screen provisioned before that fix
 needs an `ea-update`.
 
 If the service is genuinely running and the screen still says *"Card reader
-unavailable"*, the browser is being blocked from reaching it. The page is served
-from `http://basestation` but polls `http://localhost:8766`, and Chrome restricts
-private-origin requests to loopback. That one is a known open item.
+unavailable"*, the browser is being blocked from reaching it: the page comes from
+`http://basestation` and asks `http://localhost:8766`, which newer Chrome versions can
+refuse. Lifters can still pick their name on the screen.
 :::
 
 :::{dropdown} It joined the wrong Wi-Fi

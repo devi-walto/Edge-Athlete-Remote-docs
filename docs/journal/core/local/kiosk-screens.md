@@ -16,7 +16,7 @@ On a local install, every screen (rack, coach, wall) is a browser running full-s
 
 | Job | First | Now | Where it lives |
 |---|---|---|---|
-| A missing browser feature (`crypto.randomUUID`) | crashed the rack screen | **a small local replacement** | `react/src/polyfills.js` |
+| A missing browser feature (`crypto.randomUUID`) | crashed the rack screen | **a small local replacement** | `react/src/app/polyfills.ts` |
 | Secure-context features (offline cache, tag scanning) | silently off | **the kiosk browser marks the base station's address as trusted** | `scripts/rack-screen/kiosk.sh` |
 | Kiosk browser mode | private (incognito) | **a normal on-disk profile** | `kiosk.sh` |
 | Browser profiles | one for everything | **one per role** | `kiosk.sh` |
@@ -43,7 +43,7 @@ The browser's built-in unique-ID generator doesn't exist in a non-secure context
 
 The kiosk browser is launched with the base station's address explicitly marked as trusted. It's a *local* declaration, one screen's statement about one address on a closed network, not a certificate anyone else honours. It turned on the offline cache and tag scanning in one move.
 
-The failed offline-cache registration now **logs a warning that names the cause** (`main.jsx`). A screen with no offline cache that says so is a known state; one that pretends otherwise is a debugging trap.
+The failed offline-cache registration now **logs a warning that names the cause** (`app/main.tsx`). A screen with no offline cache that says so is a known state; one that pretends otherwise is a debugging trap.
 
 **What it cost:** it only applies to the browser launched with it. A coach opening the site on their own phone is still in a non-secure context with no offline cache. The gym's screens are covered; visiting devices aren't.
 
@@ -72,7 +72,7 @@ A browser identifies an installed web app by an identity string, and falls back 
 
 **Where I landed:** each version declares its own identity. Coach and wall also got their own start addresses, so an installed app lands on the right screen. The rack version kept the shared start address, since a rack's number isn't known at install time.
 
-**The bug it uncovered:** the code that points the page at the right version only ran when a device *changed* role. None of that happens on a reboot, so a wall display that restarted still advertised itself as the rack app. It now updates on every navigation (`App.jsx`, with `roleFromPath()` in `device.js`).
+**The bug it uncovered:** the code that points the page at the right version only ran when a device *changed* role. None of that happens on a reboot, so a wall display that restarted still advertised itself as the rack app. It now updates on every navigation (`app/App.tsx`, with `roleFromPath()` in `lib/deviceRole.ts`).
 
 **What to know before changing a manifest:** changing an installed app's identity or start address **orphans existing installs**; the browser treats it as a different app. It was free this time only because the offline cache had never worked, so nothing was installed anywhere yet. It won't be free next time.
 
@@ -95,10 +95,10 @@ But a coach isn't an unattended screen. A locked kiosk hides the browser menu, a
 | `scripts/rack-screen/kiosk.sh` | Takes a **role** instead of a URL; private mode removed; a profile per role; marks the address trusted; three launch modes, only one of them locked |
 | `scripts/rack-screen/rack-kiosk-setup.sh` | Autostart is system-wide; no hard-coded user; creates the shared profile directory; a coach gets a tappable icon instead of an autostart |
 | `react/public/manifest.*.json` | Each declares its own identity; coach and wall get their own start addresses |
-| `react/src/device.js` | `roleFromPath()` works out a screen's role from the address |
-| `react/src/App.jsx` | Applies the role's identity on **every** navigation |
-| `react/src/main.jsx` | A failed offline-cache registration logs why instead of vanishing |
-| `react/src/polyfills.js` | The replacement for the missing unique-ID function |
+| `react/src/lib/deviceRole.ts` | `roleFromPath()` works out a screen's role from the address |
+| `react/src/app/App.tsx` | Applies the role's identity on **every** navigation |
+| `react/src/app/main.tsx` | A failed offline-cache registration logs why instead of vanishing |
+| `react/src/app/polyfills.ts` | The replacement for the missing unique-ID function |
 
 :::{admonition} If you only remember one thing
 :class: tip

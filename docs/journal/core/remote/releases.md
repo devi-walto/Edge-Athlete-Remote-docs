@@ -25,11 +25,11 @@ release can re-apply what broke, and the deploy runner must never have root.
 
 Every change has to reach every school the same way, tested, and never break all of them at once. But the cluster sits behind my home router, and its control port is never opened to the internet. So GitHub can't reach in to deploy.
 
-And the repo is public. A stranger's pull request must never run code on a machine in my house.
+And a pull request must never run code on a machine in my house, whoever opens it.
 
 ## Try 1: test and deploy from GitHub's machines
 
-**What worked:** tests. Every pull request runs on GitHub's own machines: the backend suite twice (once as a local install, once as the remote server), the frontend suite and build, and the docs build. About 1,100 tests. Red means it can't merge. That part stayed, and it stays on GitHub's machines because of the public repo.
+**What worked:** tests. Every pull request runs on GitHub's own machines: the backend suite twice (once as a local install, once as the remote server), the frontend suite and build, and the docs build. It was about 1,100 tests then, and is more than 3,500 now. Red means it can't merge. That part stayed, on GitHub's machines.
 
 **Why I moved on for deploys:** GitHub's machines can't reach the cluster without opening its control port, and that's the one port I'll never open.
 
@@ -64,12 +64,10 @@ The Dell's own copy of the tools (`eactl`) has to stay current, or the commands 
 1. **Pull request** into `SprintBranch`. CI runs on GitHub's machines.
 2. **I merge.** Only green CI can merge.
 3. **Tag a version.** Once the tag is on `main`, GitHub builds the images from the same Dockerfiles the local install uses and stores them privately in GHCR. Every version that arrives gets built, so each one can be rolled back to.
-4. **The Dell deploys.** The runner moves every school to the newest version with `eactl`, **demo school first**. If the demo fails, nothing else moves.
+4. **The Dell deploys.** The runner moves every school to the newest version with `eactl`, **demo school first**. If the demo fails, nothing else moves. Since v0.18.0 the demo goes through every version it missed, one at a time; the others go straight to the newest.
 5. **Release page.** Once the version is live on every school, GitHub publishes a release page for it by itself.
 
-A school can also be **held** at its version. Moving one school back to an older release holds it automatically, after checking which database changes the older version doesn't know about and offering to undo them behind a safety copy.
-
-The deploy login can update schools and nothing else: no secrets, no shared database, no cluster add-ons.
+A school can also be **held** at its version, or **paused** (v0.20.0): its app stops, its address shows a notice, nothing is deleted. Moving one school back to an older release holds it automatically, after checking which database changes the older version doesn't know about and offering to undo them behind a safety copy.
 
 ## What it cost
 

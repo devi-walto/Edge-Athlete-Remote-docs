@@ -31,6 +31,7 @@ eactl list
 | run a demo | `eactl seed "Demo U"`, then `eactl sim "Demo U" --phantom` |
 | take a safety copy | `eactl backup "Name"` |
 | read a school's logs | `eactl logs "Name" django -f` |
+| stop a school, keeping its data | `eactl suspend "Name"`, then `eactl reactivate "Name"` |
 
 ::::{dropdown} Add a school
 1. **Make it:** `eactl new "Lincoln High"`. It's live at `<short name>.<your domain>` over HTTPS within a minute or two: the domain's wildcard record and wildcard certificate already cover it, so there's no DNS or certificate step. `eactl status "Lincoln High"` shows when every part is up.
@@ -45,7 +46,7 @@ eactl list
 ::::
 
 ::::{dropdown} Ship a release
-**Normally there's nothing to type.** Pull request into `SprintBranch`, CI green, merge, tag the merge (`v0.8.3`). When "Move main forward" brings the tag to `main`, GitHub builds the images and the runner on the server moves every school to it, demo first. Watch it under the repo's **Actions** tab. The release page publishes itself once every school is on it.
+**Normally there's nothing to type.** Pull request into `SprintBranch`, CI green, merge, tag the merge (`v0.8.3`). When "Move main forward" brings the tag to `main`, GitHub builds the images and the runner on the server moves every school to it, demo first. **The demo steps through every released version it hasn't run yet**, oldest first, so each one is proved to start (and to migrate from the one before, which a rollback to it relies on); every other school then jumps straight to the newest. If a step breaks, the demo's code goes back to the last version that worked (eactl warns if the broken one had already changed its database: see "Roll a school back"), no other school is touched, and the run fails naming the version. Watch it under the repo's **Actions** tab. The release page publishes itself once every school is on it.
 
 **By hand**, if the runner is down:
 
@@ -55,7 +56,11 @@ eactl update --all v0.8.3
 
 **One school only:** `eactl update "Name" v0.8.3`.
 
+**A version that won't start on the demo blocks every release after it** (each one steps the demo through it again). Once you've decided to skip it, move the demo past it by hand, which never steps: `eactl update "Demo U" v0.12.0`, then let the next release go out as usual.
+
 **Roll a school back:** `eactl update "Name" v0.8.2`. It checks which database changes v0.8.2 doesn't know about, offers to undo them behind a safety copy, and **holds** the school so the next deploy doesn't move it forward again. `eactl unhold "Name"` when it's fixed.
+
+**When an update breaks, the code goes back but the database doesn't.** If the broken version had already changed the database, eactl says **"its DATABASE is not"** and lists the changes. The older version may then fail (v0.16.2 can't sign anyone in after v0.17.0's change). Two ways out: release a fixed version and update the school to it (loses nothing); or, if people can't wait, `eactl restore "Name"` with a copy from before the update (an update takes none itself, so usually last night's: "Bring back last night's copy"), which loses what was recorded since.
 ::::
 
 ::::{dropdown} Run a demo
@@ -77,8 +82,25 @@ eactl restore "Name"      # lists them, newest first, and asks which
 
 `restore` replaces the school's database, **after taking a fresh safety copy**, so it can be undone too. `remove` takes one by itself. Copies live in `/var/lib/edgeathlete/snapshots/<short name>/`: the last 5, none older than 30 days.
 
+**Once the off-site bucket is set up** (step 10 below), a locked copy also leaves the server every night. `eactl backups` shows each school's last one, whether the storage refuses to delete it, and any that's late, paused, unsigned or not set up.
+
+A restore **refuses** a copy from a newer release (move the school to that release first), a copy cut off halfway, and anything that isn't a school's database. A copy from an older release is fine: the school's start-up brings it up to date. While it works, the school's daily jobs are paused, so nothing writes to the database or copies it half-loaded.
+
+**A copy is signed when it's made, and checked before it's restored** (v0.18.2). A copy somebody changed is refused, always. **A copy from before v0.18.2 has no signature**: it's refused too, until you run the same command again with `--unsigned`. Do that only for a copy you know came from this server and never left your hands. Either way, whatever is in a copy runs with that one school's rights, never the database administrator's.
+
+**A restore also brings back who could sign in** when the copy was taken: a coach you removed since is back, with their old rights, and a password changed since is the old one again (someone who was still on a temporary password then has none, and shows **Needs a reset**; if that's the only administrator, see "A coach is locked out"). Tablets and phones signed out since may be signed in again: sign a lost one out again. The founding administrator is also whoever it was then: `restore` says who that is now, and warns if it changed or if every coach login was reset since the copy. Look at Coaches straight afterwards. Login links and codes that were waiting to be used stop working (one used since the copy must not work twice): send new ones.
+
+**Bring back last night's copy** (a dead disk, or a rebuilt server):
+
+1. On your laptop, download the school's newest file from the bucket (`daily/<short name>/`), then unlock it **under the school's short name** (every school's files have the same date names): `gpg --decrypt 2026-12-14-083000.sql.gz.gpg > lincoln-high-k7m2qx-2026-12-14.sql.gz`. The key never goes to the server.
+2. Copy it over: `scp lincoln-high-k7m2qx-2026-12-14.sql.gz <you>@<server>:/tmp/`
+3. Check it without touching the school: `eactl restore-check "Name" --file /tmp/lincoln-high-k7m2qx-2026-12-14.sql.gz`. It loads the copy into a throwaway database and shows its athletes, sets and reports beside the school's (on a rebuilt, empty school there's nothing to compare yet, and it says so).
+4. Put it back: `eactl restore "Name" --file /tmp/lincoln-high-k7m2qx-2026-12-14.sql.gz`, then delete the file from `/tmp`.
+
+Every copy names its school inside, and `restore` and `restore-check` **refuse another school's copy**, so a swapped file can't put one school's athletes in another. (Moving a school's data into another on purpose: `--from-school <its short name>`.)
+
 :::{warning}
-**Safety copies are on the same machine as the schools.** If the Dell dies, so do they. Copy anything you can't lose somewhere else.
+**The copies `eactl backup` makes stay on the same machine as the schools.** If that machine dies, so do they. The nightly off-site copies are for that.
 :::
 ::::
 
@@ -90,10 +112,128 @@ eactl restore "Name"      # lists them, newest first, and asks which
 **Every school down at once?** Check the cluster before any one school: `eactl check`, then `kubectl get pods -A` for anything not `Running`. If it started right after a reboot, see the kernel warning under "The machine" below.
 ::::
 
+::::{dropdown} Someone broke into a coach's or administrator's login
+Do these in order. Nothing here touches athletes' training history, groups or plans.
+
+1. **Phone the school's founding administrator** on a number from Edge Athlete's own records, and agree an email address for them on that call. Don't use a number or address from the school's app: whoever broke in may have changed it.
+2. **Check who that is:** `eactl founding-admin "Name"`. If it's wrong or says NOT RECORDED: `eactl founding-admin "Name" --set <username>`.
+3. **Switch every coach login off:** `eactl reset-coach-logins "Name"`. It asks for a reason, that email address, and the school's name typed back. Every coach is signed out, no old password works, unused links and codes stop, and the common login on the rack tablets stops. If athletes' logins were taken over too, add `--athletes`; each athlete then needs a new login link.
+4. **Read the report it prints, with the founding administrator on the phone.** Is every administrator real? Is each email really theirs? Was every new coach login and every athlete login on the list asked for?
+5. **They open the link in their email** (it works once, for 24 hours), choose a password, and open **Coaches**. If the link is lost: `eactl founding-admin "Name" --recover`.
+6. **They remove whoever shouldn't be there** before letting anyone back in: **Remove administrator**, then **Deactivate**.
+7. **They let the others back in one at a time**, checking each email with the person first. An administrator with a wrong email: remove them as administrator, put their right email on their row, send the reset, and make them an administrator again after they've signed in.
+8. **They give the common login a new password** and sign the rack tablets and TV back in.
+9. **For each athlete login on the report nobody asked for:** unlink it on the Roster, then send that athlete a new link.
+
+It refuses to run again within an hour, and asks once more within a day. **Putting back a safety copy taken before this brings the old passwords back**, so run step 3 again after any such restore.
+::::
+
+::::{dropdown} The founding administrator changes, or is locked out
+Nobody at a school can change a login that was an administrator before they were, and the **founding administrator**, whoever claimed the school, comes before everyone. The school's app never says who that is or who came first, so a stolen login doesn't show whom to go after. Don't tell anyone who asks through the app or by email. Changing it takes the server. **First confirm who you are talking to**, by phone, on a number you already had.
+
+- **See who it is:** `eactl founding-admin` (every school) or `eactl founding-admin "Name"`. It lists every login that is or was an administrator, first one first; each can change only the ones below it.
+- **Hand it over:** `eactl founding-admin "Name" --set <username>`. The new one must already be an active administrator. They now come before everyone; the others keep their order. Both are emailed.
+- **The order of the others is wrong** (at a school from before v0.18.1 it is by when each login was made): run `--set` for each of them, the newest first and the founding administrator last. Each `--set` emails the two people it concerns, so tell them first.
+- **An administrator wants to stop being one, and nobody came before them:** hand the founding administrator over first; the new one can then remove them on Coaches.
+- **They can't sign in:** `eactl founding-admin "Name" --recover` emails a one-time link to the address you confirmed with them. That address becomes the one the school's app keeps for them.
+::::
+
 ::::{dropdown} A coach is locked out
-- **The only administrator lost their login:** `eactl make-admin "Name" <username>` makes an existing login an administrator again. Add `--reactivate` if it was switched off. It never makes a login or sets a password.
-- **A coach forgot their password:** any administrator resets it from the coach screens.
-- **An athlete forgot theirs:** their coach sends a new login link (**Send new link** on their roster row: copy it, or email it). Nothing to do on the server.
+- **"Too many wrong passwords for this login today":** somebody typed 300 wrong ones for that username within a day, so new devices can't use its password until those tries are a day old. Their own devices still work. To get in on a new one, an administrator sends a login link (**Reset password** on their row; an athlete's coach, **Send new link**). For the shared tablets' login, sign in on the new tablet as a coach first, sign out, then use the shared login. If the only administrator is the one stuck and has no device they used before: `eactl founding-admin "Name" --recover`.
+- **An administrator forgot their password and the others are refused** ("Your account hasn't been an administrator as long as theirs"): confirm who they are by phone, then `eactl founding-admin "Name" --recover` if they are the founding administrator, else set a new one with them, with the `changepassword` command below.
+- **The only administrator lost their login:** `eactl make-admin "Name" <username>` makes an existing login an administrator again. Add `--reactivate` if it was switched off. It never makes a login or sets a password. If they were an ordinary coach, it takes their email off: another administrator could have typed it, and an administrator's reset link goes there. They add their own on Coaches.
+- **The only administrator forgot their password:** `eactl shell "Name"`, then inside it
+  `python manage.py changepassword <username>` (it asks for the new password twice). The same
+  command a gym box runs with `docker compose exec django python manage.py changepassword <username>`.
+  Without eactl: `kubectl -n ea-<short name> exec -it deploy/django -- python manage.py changepassword <username>`.
+  It also signs out every device that was signed in as them.
+  This is also the way back for an administrator whose temporary password was switched off when
+  login links came in (spec 17 Phase 4): it shows **Needs a reset** on Coaches, and if no other
+  administrator can sign in to send them a link, it takes the server.
+- **Another administrator forgot their password:** any administrator presses **Reset password** on
+  their row. The link goes only to the email that administrator keeps, and is never shown. With no
+  email there, use `changepassword` as above.
+- **A coach forgot their password:** any administrator presses **Reset password** on their row
+  and copies or emails them the login link it makes (works once, 24 hours). Their old password
+  keeps working until they use it. (A typed code is a gym box's way; online none works.)
+- **An administrator left, or lost the role:** every login link they made for another
+  coach stops working at once. If someone was still waiting to use one, send them a new link.
+- **An athlete forgot theirs:** their coach sends a new login link (⋮ on their Roster row → **Send new login link**, or **Reset password** for a new one: copy it, or email it). Nothing to do on the server.
+::::
+
+::::{dropdown} A school wants all of its data, or is moving to another install
+**Their own copy.** An administrator opens the account menu → **Export my data**, then
+**Make the spreadsheets** (only the ones they tick) or **Make a complete copy** (every table, one
+JSON Lines file each, every row exactly as stored: the one to move a school with), then **Download**
+when it is ready. While a Training Session is Live it waits, and is made right after. A big school
+takes a few minutes; the file is kept a day. It works in every plan, including a school whose
+subscription has lapsed. **Never in it:** passwords, sign-in
+tokens, login links and codes, sensor claim codes, the common login, the rack Wi-Fi password, the
+setup code, or your own notes on their subscription. `eactl export "Name"` makes the complete copy
+for you; the school's page lists it as "Operator export", with nothing to download. It holds athletes' names and records: keep it private.
+
+**Into another install** (a school moving servers, or a gym box filled from the hosted one):
+
+1. Both on the same release (the import refuses a file from another version).
+2. On the new install, set up as usual (setup code, its first administrator, with **the same
+   username, spelled the same**, as in the old one if it's the same person), and nothing else:
+   it must have no athletes, groups, plans or sessions yet.
+3. Send the complete copy's zip straight in, so no copy is left inside the server:
+   online `kubectl -n ea-<short name> exec -i deploy/django -c django -- python manage.py import_school - < school.zip`;
+   on a gym box `docker compose exec -T django python manage.py import_school - < school.zip`.
+   (`import_school FILE` also takes a path inside the container; delete that copy afterwards.)
+4. Read what it prints. Coaches come back **without passwords** (give each a login link from
+   Coaches; on a gym box, a login code); each takes a coach seat. **Nobody comes back an administrator**: it lists who was one,
+   and `eactl make-admin "Name" <username>` restores them. Name the one who has been an administrator
+   longest first: nobody can change an administrator who came before them. (The file never says who that is.) The list comes from the file, which
+   anyone could have edited: check the names with the school first, or use a file from `eactl export`. Athletes come back without logins (send
+   new links) and without their NFC tags (they tap again). Sensors the new install already knows
+   keep the settings a coach gave them there. The subscription and usage records are not brought
+   in: set the plan with `eactl subscription`.
+
+It is all or nothing: a refused or broken file leaves the install as it was.
+::::
+
+::::{dropdown} Nobody can add or remove a sensor
+Adding a sensor says the school can't take sensors right now, removing one fails too, and the django log says *"The sensors door refused django's administrator login"*.
+
+**What it means:** the broker's own administrator, the login the app adds and removes sensors with, is gone. Sensors already set up keep working. v0.18.1 fixed the cause.
+
+**1. Check. This only reads.** `yes` is right. `NO` means the administrator is gone:
+
+```bash
+kubectl get ns -l ea/school -o name | cut -d/ -f2 | while read -r NS; do
+  printf '%s: ' "$NS"
+  kubectl -n "$NS" exec deploy/mosquitto -c mosquitto -- cat /mosquitto/data/dynamic-security.json </dev/null |
+    python3 -c 'import json,sys; print("yes" if any(c["username"]=="django" and any(r["rolename"]=="admin" for r in c.get("roles",[])) for c in json.load(sys.stdin)["clients"]) else "NO")'
+done
+```
+
+**2. Update the school to v0.18.1 or later first.** Sensors already set up keep working meanwhile.
+
+**3. Put the administrator back.** Every sensor's own login is kept. The broker restarts, so live screens and sensors drop for a few seconds: don't do it during a session.
+
+```bash
+NS=ea-<short name>
+cd "$(mktemp -d)" && umask 077          # these files hold login secrets
+FILE=/mosquitto/data/dynamic-security.json
+broker() { kubectl -n "$NS" exec -i deploy/mosquitto -c mosquitto -- sh -c "$1"; }
+
+broker "cat $FILE" </dev/null > before.json     # keep this one until it works again
+# A new administrator, made with the school's own secret:
+{ kubectl -n "$NS" get secret broker-admin -o jsonpath='{.data.password}' | base64 -d; echo; } |
+  broker 'read -r p; rm -f /tmp/f; mosquitto_ctrl dynsec init /tmp/f django "$p" >/dev/null; cat /tmp/f; rm /tmp/f' > fresh.json
+python3 - > after.json <<'PY'
+import json
+before, fresh = json.load(open('before.json')), json.load(open('fresh.json'))
+clients = [c for c in before['clients'] if c['username'].lower() not in ('django', 'admin')]
+roles = [r for r in before['roles'] if r['rolename'].lower() not in ('admin', 'sensor-django', 'sensor-admin')]
+print(json.dumps({**before, 'clients': fresh['clients'] + clients, 'roles': fresh['roles'] + roles}))
+PY
+[ -s after.json ] && broker "cat > $FILE" < after.json && kubectl -n "$NS" rollout restart deploy/mosquitto
+```
+
+**4. Run the check again**, then add a sensor in the app. When it works, delete the folder you just made. If something looks wrong, put `before.json` back the same way.
 ::::
 
 ::::{dropdown} Remove a school
@@ -110,27 +250,23 @@ eactl updates itself every hour. `eactl version` shows eactl's release next to e
 
 ## Set up a new server
 
-Once per machine. It works the same on a PC at home or a machine on AWS or Azure; only "The router" step is home-only.
+Once per machine. It works the same on a PC at home or a machine on AWS or Azure; only "The router" step is home-only. The same steps **rebuild the whole service on a blank machine** (a dead Dell, a move to the cloud): see "Rebuild from a blank machine" after them.
 
-::::{dropdown} 1. The machine
+::::{dropdown} 1. The machine (by hand, from this list)
 1. **Ubuntu Server**, with your user.
 2. **Tailscale** joined, so the server is reachable privately.
 3. **Your laptop's SSH key** added (`ssh-copy-id <you>@<server>`) and SSH passwords turned off. AWS and Azure ask for the key when the machine is made.
-4. **k3s**, with its defaults (Traefik stays on):
 
-   ```bash
-   curl -sfL https://get.k3s.io | sh -
-   mkdir -p ~/.kube && sudo cp /etc/rancher/k3s/k3s.yaml ~/.kube/config && sudo chown "$USER" ~/.kube/config
-   ```
+Nothing else: the bootstrap (step 3) installs k3s.
 
 :::{warning}
-**Watch kernel updates.** On Nov 5, 2026, Ubuntu's kernel 7.0.0-42 started applying the host's AppArmor rules inside containers, and every container broke after a reboot (Postgres hung, the brokers crash-looped). The fix was booting the previous kernel and holding updates:
+**Watch kernel updates.** On Nov 5, 2026, Ubuntu's kernel 7.0.0-42 started applying the host's AppArmor rules inside containers, and every container broke after a reboot (Postgres hung, the brokers crash-looped). Booting the previous kernel brought everything back. To choose when a new kernel arrives, hold it:
 
 ```bash
 sudo apt-mark hold linux-generic linux-image-generic linux-headers-generic
 ```
 
-Until that's properly fixed, test a new kernel with a planned reboot, never a surprise one.
+Then try each new kernel soon, with a planned reboot, never a surprise one.
 :::
 ::::
 
@@ -140,7 +276,24 @@ Forward **80 and 443** to the server, and nothing else. Port 80 only sends visit
 Check first that the connection has its own public address (no CGNAT): the address the router reports must match what `curl -4 ifconfig.me` prints on the server.
 ::::
 
-::::{dropdown} 3. Your domain
+::::{dropdown} 3. k3s, the code, and eactl (the bootstrap)
+From your laptop:
+
+```bash
+scp scripts/remote/bootstrap.sh <you>@<server>:/tmp/
+ssh -t <you>@<server> 'sudo bash /tmp/bootstrap.sh'
+```
+
+It installs **k3s at the pinned version** (the Dell's, `v1.36.5+k3s1`), with **Secrets encrypted on disk from the first start**: a copy of the cluster's database file then doesn't give any password away. On a cloud machine add `EA_CLOUD=yes` after `sudo` (k3s's own load balancer off; the cloud's brings visitors in). A machine that already has k3s keeps it as it is: upgrading k3s is its own planned step.
+
+The first run prints **this server's own public key** and waits. Add it on GitHub (the repo → **Settings → Deploy keys → Add deploy key**) with **"Allow write access" unchecked**, then press Enter. It clones the code to `/srv/edge-athlete/Edge-Athlete-Remote`, installs the hourly self-update, and hands off to `eactl init`, which asks for your domains and email addresses.
+
+`-t` on the `ssh` matters: without a terminal there's nothing to wait on, so it prints the key and stops.
+
+**Run it again any time**: it says what it changed, or `✓ nothing changed`. `eactl init` makes your own copy of the cluster key (`~/.kube/config`), so `kubectl` works in the next steps.
+::::
+
+::::{dropdown} 4. Your domain
 Bought anywhere; its DNS (the address book that turns names into the server's address) is on **Cloudflare's free plan**, because the server edits it by itself: the address updater when the home address changes, and the temporary proof record Let's Encrypt needs before it issues **one wildcard certificate for every school**. None of this is done for you:
 
 1. Add the domain to Cloudflare, then switch its **nameservers** at the registrar to Cloudflare's two. Wait for **Active**.
@@ -152,8 +305,7 @@ Bought anywhere; its DNS (the address book that turns names into the server's ad
    kubectl create namespace ddns
    kubectl create namespace cert-manager   # "already exists" is fine
    read -rs CF_API_TOKEN
-   kubectl -n ddns create secret generic cloudflare-api --from-literal=api-token="$CF_API_TOKEN"
-   kubectl -n cert-manager create secret generic cloudflare-api --from-literal=api-token="$CF_API_TOKEN"
+   for ns in ddns cert-manager; do printf %s "$CF_API_TOKEN" | kubectl -n $ns create secret generic cloudflare-api --from-file=api-token=/dev/stdin; done
    unset CF_API_TOKEN
    ```
 
@@ -162,7 +314,7 @@ Leave **proxy off** ("DNS only", the grey cloud): visitors then reach the server
 An older domain at Porkbun can keep its own address updater while schools move off it: see `scripts/remote/README.md`, item 5.
 ::::
 
-::::{dropdown} 4. The server's two secrets
+::::{dropdown} 5. The server's two secrets
 Both go in the shared namespace, typed on the server, never saved in a file.
 
 ```bash
@@ -182,8 +334,8 @@ unset GHCR_TOKEN
 **The database's administrator password**, made and stored in one step so it's never shown. Nobody types it again; eactl reads it from here.
 
 ```bash
-kubectl -n edge-athlete create secret generic postgres-admin \
-  --from-literal=POSTGRES_PASSWORD="$(openssl rand -base64 32)"
+openssl rand -base64 32 | tr -d '\n' \
+  | kubectl -n edge-athlete create secret generic postgres-admin --from-file=POSTGRES_PASSWORD=/dev/stdin
 ```
 ::::
 
@@ -192,27 +344,15 @@ Schools can email login links, and their requests are emailed to you. It's off u
 
 ```bash
 read -rs EMAIL_API_KEY
-kubectl -n edge-athlete create secret generic email-api --from-literal=api-key="$EMAIL_API_KEY"
+printf %s "$EMAIL_API_KEY" | kubectl -n edge-athlete create secret generic email-api --from-file=api-key=/dev/stdin
 unset EMAIL_API_KEY
 ```
 
-`eactl init` (the next step) asks for the from address and your address for schools' requests. If you already have schools, run `eactl update --all` afterwards, **outside training hours**: it restarts each school's django, which ends open sets. Then `eactl test-email "Demo U"` sends a test.
+`eactl init` asks for the from address and your address for schools' requests. If you already have schools, run `eactl update --all` afterwards, **outside training hours**: it restarts each school's django, which ends open sets. Then `eactl test-email "Demo U"` sends a test.
 
 Releases never change a school's email. After changing the key or a setting, run `eactl update --all` yourself (and update held schools by name). Replacing the key, turning email off and moving to Amazon SES: see `scripts/remote/README.md`, "Email".
 ::::
 
-::::{dropdown} 5. Get the code there, and eactl
-From your laptop:
-
-```bash
-scp scripts/remote/bootstrap.sh <you>@<server>:/tmp/
-ssh -t <you>@<server> 'sudo bash /tmp/bootstrap.sh'
-```
-
-The first run prints **this server's own public key** and waits. Add it on GitHub (the repo → **Settings → Deploy keys → Add deploy key**) with **"Allow write access" unchecked**, then press Enter. It clones the code to `/srv/edge-athlete/Edge-Athlete-Remote`, installs the hourly self-update, and hands off to `eactl init`, which asks for your domains and email addresses.
-
-`-t` on the `ssh` matters: without a terminal there's nothing to wait on, so it prints the key and stops.
-::::
 
 ::::{dropdown} 6. The server-wide pieces
 ```bash
@@ -244,7 +384,7 @@ So a version tag deploys itself. Once per server.
 sudo useradd --create-home --shell /bin/bash ea-deploy
 ```
 
-**Its cluster login**, which can update schools and nothing else (made by `eactl apply-cluster`):
+**Its own cluster login** (made by `eactl apply-cluster`):
 
 ```bash
 TOKEN=$(kubectl -n edge-athlete get secret ea-deployer-token -o jsonpath='{.data.token}' | base64 -d)
@@ -268,11 +408,10 @@ sudo chmod 600 /home/ea-deploy/.kube/config
 unset TOKEN CA
 ```
 
-Check it can see schools but not their secrets (the second should say `Forbidden`):
+Check it can see the schools:
 
 ```bash
 sudo -u ea-deploy kubectl get namespaces -l ea/school
-sudo -u ea-deploy kubectl -n <school namespace> get secrets
 ```
 
 **The runner.** On GitHub: the repo → **Settings → Actions → Runners → New self-hosted runner** → Linux. It shows a one-time registration token; use it below and never save it.
@@ -302,4 +441,26 @@ So a pull request can never be merged straight into `main`. Once per repo, not p
 4. **Check the job works with the key:** Actions → Move main forward → Run workflow, while `main` is behind `SprintBranch`.
 5. **Turn the rule on:** Settings → Rules → Rulesets → protect main → **Restrict updates**, bypass list → **Deploy keys** → Always.
 6. **Check both sides:** a pull request into `main` can't be merged, and the next Move main forward still moves it.
+::::
+
+::::{dropdown} 10. Copies off the server
+Every school copies itself off the server each night, once the bucket and the locking key are set up: `scripts/remote/README.md`, "Off-site copies". The next morning, `eactl backups` shows every school `ok`.
+::::
+
+::::{dropdown} Rebuild from a blank machine
+When the server is gone (a dead disk, a theft) or the service moves (to a cloud machine), the steps above rebuild it, then each school comes back from last night's copy.
+
+1. Steps 1–6 on the new machine. **Then give it the old server's signing key** from your password manager (`scripts/remote/README.md`, "Off-site copies", *On a new server*), or it will refuse the old copies. Skip the router on a cloud machine; there, run the bootstrap with `EA_CLOUD=yes`. The bootstrap installs the same k3s with Secrets encrypted. If the machine's public address changed, the address updater fixes the DNS records itself.
+2. **Each school, under its old short name** (from your last `eactl list`, or the folder names in the bucket), so its address, its database and its off-site folder are the same as before:
+
+   ```bash
+   eactl new "Demo U" --canary --short-name demo-u-<its code>
+   eactl new "Lincoln High" --short-name lincoln-high-k7m2qx
+   ```
+
+   No setup code: the restore brings back every login. A school that had an address of its own (not `<short name>.<domain>`) needs `--address` again; a held school comes back unheld (`eactl hold` it again).
+3. **Each school's last copy**, as in "Back up and restore": download, unlock on your laptop, copy over, `eactl restore-check`, then `eactl restore "Name" --file …`. Its database is replaced and the app restarts on it.
+4. Everyone signs in again (a new server means new sign-in keys). Athletes' and coaches' passwords are unchanged. Login links, login codes and setup codes that were waiting to be used stop working: send new ones. **The common login's password and the rack Wi-Fi password are lost**: they're kept locked with the old server's secret key, which the new server doesn't have. Show says they can't be read; an administrator sets new ones (and signs the rack tablets in again).
+5. Step 8 (a new runner: register it again, and remove the old one on GitHub) and step 10 (make the Secret `offsite-backup` again, then `eactl update --all` copies it in). Subscriptions, invoices and usage are in each school's database, so the restore already brought them back.
+6. `eactl status "Name"` for each school, then a sign-in on each.
 ::::

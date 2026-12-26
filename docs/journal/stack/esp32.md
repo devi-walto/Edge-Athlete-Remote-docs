@@ -17,7 +17,7 @@ BNO085 ──I2C──► ESP32-C6 ──Wi-Fi──► MQTT
 
 It works out each rep's mean and peak speed itself and sends one message per rep, plus a heartbeat every 5 seconds and live speed 10 times a second ({doc}`../../handbook/reference/mqtt-topics`).
 
-**Where it lives.** `esp32/edge_athlete_node/`: the `.ino` and `sketch.yaml` at the top, the parts in `src/` (Arduino only builds `src/`). Settings that never go in git are in `secrets.h` and `site.h`, both gitignored. Firmware 2.3.5 as of Nov 5.
+**Where it lives.** `esp32/edge_athlete_node/`: the `.ino` and `sketch.yaml` at the top, the parts in `src/` (Arduino only builds `src/`). The schools' domain is in `site.h`, which git ignores. Firmware 2.3.5 since Nov 5.
 
 **Worth knowing.**
 
