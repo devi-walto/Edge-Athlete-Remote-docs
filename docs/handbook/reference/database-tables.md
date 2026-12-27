@@ -1757,6 +1757,37 @@ knew and which never expired. A link or code works once, for 24 hours, and the c
 
 :::::
 
+### `OwnLoginCode`
+
+The 6 digits emailed to a coach who is changing their own password or email (spec 20.3). Made, checked and limited in services/own_login.py. `lookup` is never handed out: the row is found by whose it is and what it is for.
+
+:::::{dropdown} Schema and decisions
+
+<!-- schema:OwnLoginCode:start -->
+| Column | Type | Notes |
+|---|---|---|
+| `token_hash` | text | max 128 |
+| `lookup` | text | **unique**, max 16 |
+| `created_at` | date + time | — |
+| `expires_at` | date + time | — |
+| `used_at` | date + time | optional |
+| `cancelled_at` | date + time | optional |
+| `user` | link → | → `settings.AUTH_USER_MODEL`, on delete: `CASCADE`, reverse: `+` |
+| `action` | text | max 8, choices: `[(PASSWORD, 'New password'), (EMAIL, 'New email')]` |
+| `sent_to` | text | max 254 |
+| `new_email` | text | max 254 |
+| `wrong_tries` | PositiveSmallIntegerField | default `0` |
+<!-- schema:OwnLoginCode:end -->
+
+**Why it exists.** A coach's login changes only when two things agree: their password, and a code from the inbox they already use.
+
+**Decisions.**
+- **Tied to one login, one action and one address.** `sent_to` is the email on file then: if that has changed, the code is no use. `new_email` is the exact address asked for, so a code for one can't bring in another.
+- **Wrong tries are counted here** (`wrong_tries`; the fifth stops the code), besides the shared limit on wrong passwords.
+- **Rows are kept**: they are how the codes sent in a day are counted.
+
+:::::
+
 ### `AthleteLoginLink`
 
 A one-time link a coach sends an athlete: to make their login, to sign them in, or to choose a new password. Treated like a password: only a one-way hash of its secret part is stored. It works once; a newer one replaces it. What each kind does is in services/login_links.py; this table only records it.
@@ -2364,4 +2395,5 @@ go over. A log of every email was rejected: it would keep who was emailed and wh
 limits don't need. The day is the school's own day, from its subscription's time zone.
 
 :::::
+
 <!-- SCHEMA SECTION END -->

@@ -149,8 +149,36 @@ The same 100-athlete class, 12 minutes, one school. The changes in between: thre
 
 Full tables: `specs/later/15b-backend-scale-and-security/07-results.md`.
 
+### Two busy schools on one server
+
+Two test schools of 100 athletes on one Mac, sharing a Postgres, each with the memory a real school gets: one alone, then both at once (`loadtest/two-schools.sh`, December 26, 2026).
+
+| Measure, for one school | Alone | Both busy |
+|---|---|---|
+| Every request (median) | 23 ms | 22 ms |
+| Every request (slowest 1%) | 160 ms | 250 ms |
+| One request (slowest of all) | 320 ms | 660 ms |
+| Rep → screen (slowest 1%) | 42 ms | 34 ms |
+| Django CPU, average | 0.38 cores | 0.34 |
+| Django memory, most | 252 MB | 276 MB |
+
+The other school's numbers were the same within a few percent. Neither slows the other in a way a coach would notice. It says how two schools share a server, not how fast a real one is: the Mac also played all the people, and its processor is quicker.
+
 ## First visits: the app's files are compressed
 
 Since v0.19.0 the app's own files go out compressed. A first visit to the sign-in page downloads 425 KB instead of 1,362. On a shared 20 Mbit/s connection, 30 phones opening the app for the first time together were all ready in 5.9 s instead of 17.9. Phones that have already opened this version don't download it again.
+
+### Since v0.20.3: the app comes in parts
+
+The app used to be one file, so every release made every phone download all of it again. Now each kind of screen has its own part, and the libraries keep their file from release to release. At the athletes' sign-in page:
+
+| | One file | In parts |
+|---|---|---|
+| First visit | 433 KB | 183 KB |
+| First visit after a release | 386 KB | 77 KB |
+| 30 phones at once after a release, 20 Mbit/s | 4.4 s | 1.4 s |
+| 100 phones at once after a release, slow Wi-Fi | 49.6 s | 7.0 s |
+
+More files mean more trips on slow Wi-Fi: a first visit there got slower for Room Layout (4.2 s to 6.8), Session (4.5 to 6.5) and Usage (5.2 to 6.2). A release comes often and a first visit once, so I kept it.
 
 The speed checks are kept in `e2e/speed/`, with their results in `e2e/speed-baseline.md`.

@@ -120,7 +120,7 @@ Do these in order. Nothing here touches athletes' training history, groups or pl
 3. **Switch every coach login off:** `eactl reset-coach-logins "Name"`. It asks for a reason, that email address, and the school's name typed back. Every coach is signed out, no old password works, unused links and codes stop, and the common login on the rack tablets stops. If athletes' logins were taken over too, add `--athletes`; each athlete then needs a new login link.
 4. **Read the report it prints, with the founding administrator on the phone.** Is every administrator real? Is each email really theirs? Was every new coach login and every athlete login on the list asked for?
 5. **They open the link in their email** (it works once, for 24 hours), choose a password, and open **Coaches**. If the link is lost: `eactl founding-admin "Name" --recover`.
-6. **They remove whoever shouldn't be there** before letting anyone back in: **Remove administrator**, then **Deactivate**.
+6. **They remove whoever shouldn't be there** before letting anyone back in: **Remove admin**, then **Deactivate coach**, both in the ⋮ on their row.
 7. **They let the others back in one at a time**, checking each email with the person first. An administrator with a wrong email: remove them as administrator, put their right email on their row, send the reset, and make them an administrator again after they've signed in.
 8. **They give the common login a new password** and sign the rack tablets and TV back in.
 9. **For each athlete login on the report nobody asked for:** unlink it on the Roster, then send that athlete a new link.
@@ -141,7 +141,7 @@ Nobody at a school can change a login that was an administrator before they were
 ::::{dropdown} A coach is locked out
 - **"Too many wrong passwords for this login today":** somebody typed 300 wrong ones for that username within a day, so new devices can't use its password until those tries are a day old. Their own devices still work. To get in on a new one, an administrator sends a login link (**Reset password** on their row; an athlete's coach, **Send new link**). For the shared tablets' login, sign in on the new tablet as a coach first, sign out, then use the shared login. If the only administrator is the one stuck and has no device they used before: `eactl founding-admin "Name" --recover`.
 - **An administrator forgot their password and the others are refused** ("Your account hasn't been an administrator as long as theirs"): confirm who they are by phone, then `eactl founding-admin "Name" --recover` if they are the founding administrator, else set a new one with them, with the `changepassword` command below.
-- **The only administrator lost their login:** `eactl make-admin "Name" <username>` makes an existing login an administrator again. Add `--reactivate` if it was switched off. It never makes a login or sets a password. If they were an ordinary coach, it takes their email off: another administrator could have typed it, and an administrator's reset link goes there. They add their own on Coaches.
+- **The only administrator lost their login:** `eactl make-admin "Name" <username>` makes an existing login an administrator again. Add `--reactivate` if it was switched off. It never makes a login or sets a password. If they were an ordinary coach, it takes their email off: another administrator could have typed it, and an administrator's reset link goes there. They add their own on Your account.
 - **The only administrator forgot their password:** `eactl shell "Name"`, then inside it
   `python manage.py changepassword <username>` (it asks for the new password twice). The same
   command a gym box runs with `docker compose exec django python manage.py changepassword <username>`.
@@ -150,10 +150,10 @@ Nobody at a school can change a login that was an administrator before they were
   This is also the way back for an administrator whose temporary password was switched off when
   login links came in (spec 17 Phase 4): it shows **Needs a reset** on Coaches, and if no other
   administrator can sign in to send them a link, it takes the server.
-- **Another administrator forgot their password:** any administrator presses **Reset password** on
-  their row. The link goes only to the email that administrator keeps, and is never shown. With no
+- **Another administrator forgot their password:** any administrator presses **Reset password** in
+  the ⋮ on their row. The link goes only to the email that administrator keeps, and is never shown. With no
   email there, use `changepassword` as above.
-- **A coach forgot their password:** any administrator presses **Reset password** on their row
+- **A coach forgot their password:** any administrator presses **Reset password** in the ⋮ on their row
   and copies or emails them the login link it makes (works once, 24 hours). Their old password
   keeps working until they use it. (A typed code is a gym box's way; online none works.)
 - **An administrator left, or lost the role:** every login link they made for another

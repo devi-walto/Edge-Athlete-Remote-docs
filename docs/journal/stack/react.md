@@ -19,8 +19,11 @@
 /login-link        setting a login from a coach's link         (remote)
 ```
 
-The bundle is built at image build time and served by nginx as static files. There
-is no Node process in production.
+The app is built at image build time and served by nginx as static files. There
+is no Node process in production. Since v0.20.3 it comes in parts: one each for the coach's
+workspace, the account pages, an athlete's pages and a rack's screen, plus the libraries. A
+screen left open through a release keeps working, and moves to the new version by itself when
+it needs a part that is gone ({doc}`../../handbook/reference/performance`).
 
 **Where it lives.** `react/src/`, in folders by who uses the screen (see "The front end gets tidied" below). Built into `react/dist/`, which is gitignored —
 the container builds its own.

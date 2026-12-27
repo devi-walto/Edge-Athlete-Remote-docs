@@ -82,6 +82,7 @@ The coach side is work Braydon did on the team repository, brought in and built 
 - **One administrator flag.** It covers running the school's account: inviting, resetting, switching off and promoting coaches, exporting the school's data, and its subscription. There's always at least one.
 - **Administrators have an order** (Dec 26, spec 17.1). Nobody can change a login that was an administrator before theirs, so one stolen login can't lock the others out.
 - **Coaches join with a one-time login link** (Dec 24, spec 17), or a typed code on a gym box. It replaced temporary passwords.
+- **Changing your own login takes two things** (spec 20.3): the password, and a code sent to the email on file. A link from an administrator needs no code; it is the way back in.
 - **A one-time setup code** printed on the machine claims a new install, so the first visitor can't make themselves the administrator. Online, I hand the code to the school's coach.
 - **No public sign-up.** The development login refuses to exist outside development.
 

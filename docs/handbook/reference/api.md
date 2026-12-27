@@ -120,7 +120,8 @@ repository in October 2026.
 | `/api/auth/setup/` | `POST` | open, **needs the setup code** | Creates the first administrator. Refused for good once anyone exists |
 | `/api/auth/me/` | `GET` | 🔒 any login | Who is signed in: login id, username, name, administrator or not |
 | `/api/auth/me/` | `PATCH` | 🔒 coach | Set your own first and last name (spec 17) and nickname (spec 20.1). Nobody else's: there is no id to aim at |
-| `/api/auth/password/` | `POST` | 🔒 any login | Change your own password |
+| `/api/auth/password/` | `POST` | 🔒 any login | Change your own password. Online, a coach with an email on file also types a code sent there (spec 20.3) |
+| `/api/auth/email/` | `POST` | remote only · 🔒 coach | Add, change or take off your own email, with your password and a code sent to the one on file |
 | `/api/coaches/` | `GET` | 🔒 administrator | The coaches (with "needs a reset", and any waiting reset), and the unused invitations |
 | `/api/coaches/invite/` | `POST` | 🔒 administrator | A login link for a new coach, by name, given once and emailed if asked; on a local install a typed code |
 | `/api/coaches/codes/{id}/` | `POST` `PATCH` `DELETE` | 🔒 administrator | An invitation's link or code again (the old one stops), its kept email; cancel any unused one |
@@ -751,7 +752,7 @@ Two routes for all three kinds of sheet.
 
 Sign-in, first-run setup, coach accounts, and athletes using a login link.
 
-:::::{dropdown} 23 routes
+:::::{dropdown} 24 routes
 
 <!-- routes:signing-in-and-accounts:start -->
 | Route | Methods | Access | What it does | Handler |
@@ -764,6 +765,7 @@ Sign-in, first-run setup, coach accounts, and athletes using a login link.
 | `/api/auth/setup/` | `GET,POST` | open | First-run enrollment | `SetupView` |
 | `/api/auth/me/` | `GET,PATCH` | signed in | "Who am I": any signed-in login may ask, whatever its role | `CoachSessionView` |
 | `/api/auth/password/` | `POST` | signed in | Let a signed-in coach replace their own password | `PasswordChangeView` |
+| `/api/auth/email/` | `POST` | 🔒 coach | A coach adds, changes or takes away the email on their own login (spec 20.3) | `OwnEmailView` |
 | `/api/auth/login-link/lookup/` | `POST` | remote only · open | "Who is this link for, and what does it do?" Only that athlete's name (the page says "Hi <name>"), `does` (create, sign_in or password) and, when they have one, their username | `LoginLinkLookupView` |
 | `/api/auth/login-link/redeem/` | `POST` | remote only · open | Use the link: make the athlete's login or set its new password if that is what the link does, and sign them straight in | `LoginLinkRedeemView` |
 | `/api/auth/coach-link/lookup/` | `POST` | remote only · open | "Who is this coach's link for?" A new coach's name, or the username whose password it resets | `CoachLinkLookupView` |

@@ -91,11 +91,11 @@ the coach shows as **Invited**, with **Cancel invitation**.
 This is a base station's way. A school online sends a **login link** instead, copied or
 emailed; each installation accepts only its own kind.
 
-A coach who forgot their password gets a code too: **Reset password** on their row. It
+A coach who forgot their password gets a code too: **Reset password** in the ⋮ on their row. It
 keeps the same login (their groups and training blocks stay theirs), and their old password
 keeps working until they use the code. A code stops working if the administrator who made it is
 deactivated or loses the role, and you can stop an invitation yourself with **Cancel
-invitation** (the back arrow). From the same page an administrator can deactivate a
+invitation** in its ⋮. From the same page an administrator can deactivate a
 coach who has left. A coach is deactivated, never
 deleted, so their name stays on what they made.
 
@@ -158,7 +158,7 @@ that's wrong, run `--set` for each of them, the newest first and the founding ad
 
 A coach who had been given a temporary password and never changed it can't sign in with it
 after the update that brought login codes (v0.17.0): it is switched off, because someone else knows it.
-Their row on **Coaches** says **Needs a reset**; press **Reset password** and give them the
+Their row on **Coaches** says **Needs a reset**; press **Reset password** in its ⋮ and give them the
 code. Their login, groups and blocks are unchanged. **This includes administrators:** if the only
 administrator was still on a temporary password, nobody can open Coaches afterwards; run
 `changepassword` for them on the machine (table above).

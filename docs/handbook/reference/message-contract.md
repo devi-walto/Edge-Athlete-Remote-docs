@@ -1184,6 +1184,7 @@ blocked write returns `409` with the same `school_inactive` code, so the coach i
 ```
 - `id` is the login's own id (spec 17 Phase 3): the coach's screens mark that coach "(you)" in a coaches line.
 - `first_name`, `last_name`, `name` are the login's own (spec 17); `name` is "First Last", or the username when both are empty. An athlete's name is `athlete_name`, from their athlete record.
+- `email` is there only for an online school's coach or administrator (spec 20.3): their own, or `""`.
 - `PATCH {"first_name": "Maria", "last_name": "Reyes", "nickname": "Coach Rey"}` sets a coach's own name and returns "who am I", which carries a coach's `nickname` too (spec 20.1: at most 60 characters, shown only where a group's coaches are named). Any may be left out or empty; spaces around them are dropped; at most 150 characters each (`400` with the field). Coaches only (`403` for an athlete or the common login); it changes the signed-in login and nobody else's.
 
 :::::
@@ -1194,6 +1195,17 @@ blocked write returns `409` with the same `school_inactive` code, so the coach i
 ```
 - `200` with a fresh `{access, refresh}`: the new password signs out every other sign-in, this one's included (spec 18). From the account menu only; there is no forced change any more (spec 17 Phase 4).
 - `400` with `current_password` (wrong) or `new_password` (the same as the old one, or too weak) as the field.
+- **A coach or administrator of an online school with an email on file** also needs a code (spec 20.3). The first ask, with `"code_step": true` (without it: `409` code `reload`, for a page from before this), changes nothing and emails 6 digits to that address: `202 { "needs_code": true, "sent_to": "m•••@example.com", "just_sent": false }`. Ask again with the same body and `"emailed_code": "123456"`. `just_sent: true`: one sent less than a minute ago still works, so no other was sent. The address is told once it is changed.
+- `400` code `wrong_code` (wrong, used, run out, or for something else) · `409` code `too_many_codes` (one a minute, 5 a day for one login and action; past that one an hour for a new password) · `503` code `email_not_sent` (nothing changed).
+
+:::::
+
+:::::{dropdown} `POST /api/auth/email/` — add, change or take off my own email
+```json5
+{ "current_password": "…", "email": "new@example.com" }   // "" takes it off
+```
+- `200 { "email": "new@example.com" }`. A first email takes only the password. With one already on file, the same code step as a new password: the code goes to the **old** address, is good only for that exact new one, and the old address is told afterwards.
+- Coaches and administrators of an online school, and only their own (`404` on a gym box, `403` for anybody else). `409` code `same_email` when it is already that. Any reset link still in the old inbox stops working.
 
 :::::
 
@@ -1283,7 +1295,7 @@ blocked write returns `409` with the same `school_inactive` code, so the coach i
 { "is_active": false }      // and/or "is_staff": true, and/or "email": "…" ("" clears it)
 ```
 - Returns the coach, as above. `400` for switching off or demoting yourself.
-- `403` with a `code` when it isn't yours to change, and nothing changes (spec 17.1): `not_yours_to_change` (it was an administrator before you were, whether or not it is now: "You can't change this login. Your account hasn't been an administrator as long as theirs."; the same sentence for every such refusal, here and on a reset), `own_email_only` (another administrator's email). A field sent with the value it already has isn't a change.
+- `403` with a `code` when it isn't yours to change, and nothing changes (spec 17.1): `not_yours_to_change` (it was an administrator before you were, whether or not it is now: "You can't change this login. Your account hasn't been an administrator as long as theirs."; the same sentence for every such refusal, here and on a reset), `own_email_only` (another administrator's email), `on_your_account` (your own, on an online school: `POST /api/auth/email/`, with your password). A field sent with the value it already has isn't a change.
 - The founding administrator is emailed when who is an administrator changes (online).
 - Switching off a coach who is **head** of any group is `409`, code `heads_groups`, with every group's name in `groups` and in the sentence: "Maria Reyes is head coach of Receivers and Varsity Football. Hand those groups to another coach first." Nothing changes. Otherwise they come off every group they assisted and any unused reset of theirs is cancelled, in the same transaction; switching them back on puts them on no group and brings no old one back (spec 17).
 

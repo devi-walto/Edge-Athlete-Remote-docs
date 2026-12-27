@@ -116,7 +116,10 @@ Coach accounts arrived in October. The first screens were written as two more ta
 - **Until an installation is claimed, every device sees first-run setup**, rack tablets included. A tablet that has seen a claimed installation remembers that, so it can reopen its screen while the server is unreachable. That memory decides what's drawn and grants nothing.
 - **A new coach chooses their own password from the start.** Temporary passwords came first, with a "Choose your own password" screen. Since Dec 24 (spec 17) an administrator sends a one-time login link, or reads out a typed code on a gym box, and nobody ever picks a password for someone else.
 - **An athlete who leaves is deactivated.** They leave the roster and every picker, their login stops, and Reactivate brings all of it back with their groups. Delete for good removes the person and their login, and keeps what they lifted as "Deleted athlete". The server refuses while they're in a running session.
+- **A coach's own password or email takes a second step** (spec 20.3). Online, with an email on file, the app sends a 6-digit code to that address and asks for it before anything changes. Your account is where a coach adds or changes the email.
 - **Everything about one athlete is behind one ⋮ menu** on their row: login, sensors, the group being looked at, their account. The row itself only calls for attention when they can't sign in: Send link, with the warning that the link is personal and the session link is the one that's safe to share ({doc}`remote/access`).
+- **Coaches got the same menu** (spec 20.3). Their rows had a line of icons to learn; now each action is a word in the ⋮, and every administrator sees the same one on everybody else's row. Reactivate stays a button, under Deactivated at the end of the list.
+- **Small buttons are easy to hit.** Some look smaller than a thumb on purpose. The area that can be pressed is 44px tall anyway, and a browser test measures it on every screen.
 
 ## Planning: template, program, then sessions
 

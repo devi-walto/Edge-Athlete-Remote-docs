@@ -45,6 +45,7 @@ Spec 17.1, decision record 026. `services/founding_admin.may_change()` is the on
 - **Nobody can change a login that was ever an administrator before they first were**, even if it isn't one now: not make or remove it as administrator, switch it off or on, reset it or change its email. The time is `CoachProfile.first_admin_at`; it is written once and never moves. An order that is unknown or equal means no. The server decides, holding the same lock for every such change.
 - **No reply to a browser says who came first**, so someone with a stolen login isn't shown whom to go after. `GET /api/coaches/` is the same for every administrator, every refusal is the same sentence, lists of administrators are by name, and a try that no administrator could make (another's email, say) is answered the same for all of them.
 - **An administrator's reset** is emailed to the address they keep themselves and is never in a reply. On a gym box it takes the server.
+- **Changing your own password or email** takes the password and a 6-digit code (spec 20.3): online, for a coach with an email on file. The code goes to the address on file, never to a new one, and that address is told afterwards. `services/own_login.py`.
 - **A link is checked when it's used**, not only when it's made. It works only if its maker came first, and one that somebody saw stops working for a coach who has since become an administrator. Only the server can make the founding administrator's.
 - **The founding administrator is emailed** when administrator access changes (online). Those emails don't count toward the daily limits, so nobody can use the limits up first.
 - **Correcting who came first, getting back in and "reset all coach logins"** are commands on the server (`founding_admin`, `reset_coach_logins`), never routes: a button in the app would be a button for a thief too.
@@ -102,6 +103,7 @@ Each is a test or check that fails if the risky pattern comes back.
 | Hosted servers say so | A web server inside a Kubernetes cluster that would start as a gym box | `test_deployment.py` (`HostedButSaysGymBoxTests`) |
 | Every password check is slowed down | A route that checks somebody's password without the shared limit on wrong tries | `scripts/check-security-patterns.py` |
 | 300 wrong passwords a day, and no more | A sum, many tries at once, a renewal or another form gets past the daily cap; or it reaches a device used before, a login link, another login or a gym's new tablet | `test_attempt_limits.py` (`DailyCapTests`) |
+| Changing your own login takes a code too (spec 20.3) | A coach's new password or email goes through without the code from that inbox; a code works twice, late, after 5 wrong tries, for another login, action or address; it can flood an inbox | `test_own_login.py` |
 | Nobody can be locked out by wrong tries | With every other count full, the right password no longer gets in, on a device used before or a new one; or guessing stops being slowed | `test_attempt_limits.py` |
 | Raw SQL only where reviewed | `.raw(`, `.extra(`, `RawSQL`, `cursor.execute` or `connection.cursor` in a Django file that isn't on the list. Each listed file has a one-line reason: attempt-counter locks, the health query, the baseline tool's `EXPLAIN`, the publisher lock, the shared Training Session row lock, one athlete from a frozen report, a finished report's stored text, the export's snapshot, the import's table lock and id reset, and their tests. A file that stops using raw SQL must come off the list too | `scripts/check-security-patterns.py` |
 | Every route names its permission; the public list | A route with DRF's default permission, or a new public route | `django/event_handler/test_open_on_local.py`, `test_role_checks.py` |
@@ -153,6 +155,8 @@ Online. `LimitWrongAttempts` in `event_handler/attempt_limits.py`. **Only wrong 
 | | The address, whatever the username | 60 a minute, 600 an hour |
 | Your own password again (Your account, the shared tablets' password, a gym box's Wi-Fi page) | The signed-in login, one count for all three | 10 a minute, 100 an hour |
 | The first-run setup code | The address | 10 a minute |
+
+The code emailed for a new password or email has a limit of its own (`services/own_login.py`): it works once, for 10 minutes, and the fifth wrong try stops it. One is sent a minute at most, and five a day for each of the two; after that, one an hour for a new password.
 
 **300 wrong passwords in 24 hours close a password** (online). This is the one limit that refuses, on purpose:
 
