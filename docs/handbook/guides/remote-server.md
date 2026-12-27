@@ -348,7 +348,7 @@ printf %s "$EMAIL_API_KEY" | kubectl -n edge-athlete create secret generic email
 unset EMAIL_API_KEY
 ```
 
-`eactl init` asks for the from address and your address for schools' requests. If you already have schools, run `eactl update --all` afterwards, **outside training hours**: it restarts each school's django, which ends open sets. Then `eactl test-email "Demo U"` sends a test.
+`eactl init` asks for the from address, your address for schools' requests, and a support email: where feature requests and problem reports from the app's help button go (none: the same address as requests). Change that one later for every school with `eactl support-email you@example.com`. If you already have schools, run `eactl update --all` afterwards, **outside training hours**: it restarts each school's django, which ends open sets. Then `eactl test-email "Demo U"` sends a test.
 
 Releases never change a school's email. After changing the key or a setting, run `eactl update --all` yourself (and update held schools by name). Replacing the key, turning email off and moving to Amazon SES: see `scripts/remote/README.md`, "Email".
 ::::

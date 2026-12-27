@@ -890,4 +890,21 @@ What a school has recorded, in a zip an administrator downloads, in every plan (
 <!-- routes:export-my-data:end -->
 
 :::::
+
+## The help buddy
+
+What a coach sends Edge Athlete from the app, and the addresses they get replies at (spec 20.4). Online only.
+
+:::::{dropdown} 4 routes
+
+<!-- routes:the-help-buddy:start -->
+| Route | Methods | Access | What it does | Handler |
+|---|---|---|---|---|
+| `/api/support/` | `GET` | remote only · 🔒 coach | The addresses a reply can go to, and which one to pick first | `SupportView` |
+| `/api/support/messages/` | `POST` | remote only · 🔒 coach | Send one message | `SupportMessagesView` |
+| `/api/support/addresses/` | `POST` | remote only · 🔒 coach | Keep one more address of your own for replies | `SupportAddressesView` |
+| `/api/support/addresses/<int:pk>/` | `DELETE` | remote only · 🔒 coach | Take one of your added addresses off the list | `SupportAddressView` |
+<!-- routes:the-help-buddy:end -->
+
+:::::
 <!-- ROUTES SECTION END -->

@@ -115,7 +115,8 @@ says when a plan is overdue or stopped.
 **The operator's name.** The screens name whoever runs the service ("Edge Athlete support
 will reply with a quote or invoice"). It comes from the server setting `SUBSCRIPTION_CONTACT_NAME`
 ("Edge Athlete support" when unset), beside
-`SUBSCRIPTION_CONTACT`, the address requests are emailed to.
+`SUBSCRIPTION_CONTACT`, the address requests are emailed to. What coaches send from the help
+button goes to `SUPPORT_EMAIL` when that is set (`eactl support-email`).
 
 **Ending a trial early, and a second trial.** To end a trial early, give it a new last day:
 `--trial 2027-01-11:2027-01-24`. The 14 days to buy then count from that day, exactly as if it had
@@ -152,6 +153,8 @@ Safety copies are `pg_dump` files in `/var/lib/edgeathlete/snapshots/<short name
 
 | Command | What it does | Changes anything? |
 |---|---|---|
+| `eactl support-email` | Says where coaches' feature requests and problem reports go | no |
+| `eactl support-email you@example.com` | Changes it for every school on this server, without a release (`-` for none: they go to the address for schools' requests). Shows the schools and asks first. Each running school's django restarts, which ends open sets, so do it outside training hours | yes |
 | `eactl test-email "Name"` | Sends one harmless test email from the school. Asks for the address. Counts toward the school's email limits | sends an email |
 | `eactl get-session-link "Name"` | The link athletes use to join: the running session, plus any set up but not started | no |
 | `eactl logs "Name" PART` | The last 100 lines a part printed. PART is `django`, `react`, `mosquitto`, `mqtt-listener`, `monitoring-publisher`, `setup` (Django's start-up step: migrations, rack recovery) or `sim`. `-f` keeps following | no |

@@ -2206,6 +2206,85 @@ A notice one coach has closed (spec 13 Phase 2): a heads-up for a threshold, the
 
 :::::
 
+### `SupportMessage`
+
+What a coach sent Edge Athlete from the help buddy (spec 20.4): kept here first, then emailed (services/support.py). The names are as they were that day, so it still reads right after a coach is renamed or removed, and whoever collects these later needs nothing else beside the row.
+
+:::::{dropdown} Schema and decisions
+
+<!-- schema:SupportMessage:start -->
+| Column | Type | Notes |
+|---|---|---|
+| `kind` | text | max 16, choices: `Kind.choices` |
+| `text` | long text | — |
+| `more` | long text | — |
+| `sender` | link → | → `settings.AUTH_USER_MODEL`, on delete: `SET_NULL`, optional, reverse: `+` |
+| `sender_name` | text | max 320 |
+| `login` | text | max 150 |
+| `school` | text | max 200 |
+| `reply_to` | text | max 254 |
+| `reply_on_file` | true/false | default `False` |
+| `page` | text | max 80 |
+| `device` | text | max 80 |
+| `app_version` | text | max 60 |
+| `send_key` | uuid | — |
+| `created_at` | date + time | set on create |
+| `emailed_at` | date + time | optional |
+| `tries` | whole number ≥ 0 | default `0` |
+| `next_try_at` | date + time | — |
+
+**Table rules**
+
+- `ordering = ['-id']`
+- `constraints = [models.UniqueConstraint(fields=['sender', 'send_key'], name='one_support_message_per_press')]`
+- `indexes = [models.Index(fields=['next_try_at'], condition=models.Q(emailed_at=None), name='support_message_unsent')]`
+<!-- schema:SupportMessage:end -->
+
+**Why it exists.** A coach's feature request or problem report is kept here before it is emailed, so a mail service that is down can't lose it.
+
+**Decisions.** The names, the login and the school are written down as they were that day, by the server. `emailed_at` empty and `next_try_at` in the past means the email is due again. The same `send_key` can't make a second message. It isn't part of Export my data: it is between that coach and Edge Athlete.
+
+:::::
+
+### `SupportReplyAddress`
+
+An address one coach added to get replies at (spec 20.4). Read only by services/support.py: it is not the login's email, and no reset link or code is ever sent to it.
+
+:::::{dropdown} Schema and decisions
+
+<!-- schema:SupportReplyAddress:start -->
+| Column | Type | Notes |
+|---|---|---|
+| `user` | link → | → `settings.AUTH_USER_MODEL`, on delete: `CASCADE`, reverse: `+` |
+| `email` | text | max 254 |
+| `created_at` | date + time | set on create |
+<!-- schema:SupportReplyAddress:end -->
+
+**Why it exists.** A coach may want the answer somewhere other than the email on their login, or have none there.
+
+**Decisions.** A table of its own, not a second email on the login, so nothing that signs people in or resets a password can ever read it.
+
+:::::
+
+### `SupportPicture`
+
+The picture of the page that came with a problem report (spec 20.4): a JPEG the server made again from what was sent, with athletes' details already covered on the coach's own device. Only ever an attachment of the email, never served; deleted 30 days after the email went.
+
+:::::{dropdown} Schema and decisions
+
+<!-- schema:SupportPicture:start -->
+| Column | Type | Notes |
+|---|---|---|
+| `message` | one-to-one → | → `SupportMessage`, on delete: `CASCADE`, reverse: `picture` |
+| `jpeg` | BinaryField | — |
+<!-- schema:SupportPicture:end -->
+
+**Why it exists.** A picture says in one look what a coach would need many words for.
+
+**Decisions.** A table of its own, so reading messages never loads one, and deleting it leaves the message. It isn't part of Export my data.
+
+:::::
+
 ## System
 
 Plumbing, not training data.

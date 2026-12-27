@@ -75,7 +75,8 @@ that is not ours can run day to day, from setting up its racks to its coaches' r
 with its data backed up.
 
 Which specs make up the MVP is decided spec by spec, and listed in the specs index
-(`specs/README.md`). When the last of them is released, that release is `1.0.0`.
+(`specs/README.md`). When the last of them is released, the release candidates below
+start, and they end in `1.0.0`.
 
 It is also a **promise of stability**, and the promise is the expensive part: after it,
 breaking anything costs a MAJOR bump and every school has to care. Specs after the MVP
@@ -94,7 +95,12 @@ that is only planned never get a version number.
   **PATCH** at zero: Spec 13 is `v0.13.0`, Spec 14 is `v0.14.0`. Internal build
   phases do not each get a release tag.
 - Lettered add-ons and fixes increment the **PATCH** on that spec's line: 13b is
-  `v0.13.1`; the next released add-on or fix on that line is `v0.13.2`.
+  `v0.13.1`; the next released add-on or fix on that line is `v0.13.2`. Newer add-ons
+  are numbered to match: spec 20.4 is `v0.20.4`.
+- **After `1.0.0`, spec numbers start again at 1.1**, and the number is the version:
+  spec 1.1 is `v1.1.0`, spec 1.2 is `v1.2.0`. Fixes on that line move the **PATCH**, as before.
+- Specs that hadn't shipped were renumbered on 2026-12-26 to follow this rule. Commits and code
+  comments from before that date use the old numbers.
 - A change that only reorganizes code, with no change anyone can see, never gets a
   version of its own. It goes out with the next release.
 

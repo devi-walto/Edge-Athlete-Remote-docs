@@ -3,5 +3,5 @@
 The source of the developer journal at Read the Docs.
 
 **Do not edit here.** This repository is a copy, replaced on every publish from the
-project's main repository (copied from commit `b1e81242`). Changes made here are
+project's main repository (copied from commit `bbf7df56`). Changes made here are
 overwritten.

@@ -1209,6 +1209,27 @@ blocked write returns `409` with the same `school_inactive` code, so the coach i
 
 :::::
 
+:::::{dropdown} `/api/support/…` — the help buddy: what a coach sends us, and where a reply goes
+```json5
+// GET /api/support/ : the addresses a reply can go to
+{ "on_file": "maria@example.com",                         // the login's own email, "" for none
+  "added": [{ "id": 4, "email": "home@example.com" }],    // this coach's own, newest first
+  "picked": "home@example.com" }                          // shown first: the last one used
+// POST /api/support/messages/
+{ "kind": "problem",               // or "feature"
+  "text": "…", "more": "…",        // 2,000 characters each; more may be ""
+  "reply_to": "home@example.com",  // on_file, an added one, "" for none; null: the server's `picked`
+  "page": "Planning, Roster", "device": "iPhone, Safari",   // where they pressed the button
+  "picture": "<base64 JPEG>",      // optional, only kept for a problem: the page, details covered
+  "send_key": "<uuid>" }           // one for each press of Send
+```
+- Online only (`404` on a gym box); a coach or administrator, and only their own (`401`, `403`).
+- `POST messages/`: `201 { "id": 12, "picture": true }` once it is saved (`picture`: whether one was kept; one that can't be used, over 1.5 MB or 3.2 million dots, is left out and the words are kept); the email follows, now or when it can. The same `send_key` again is the same message. The name, login, school and version are the server's own; anything a page says about them is ignored. `400` with `detail` and `code` naming the field (`kind`, `text`, `more`, `reply_to`, `send_key`); `429` code `too_many_today`.
+- `POST addresses/ { "email": "…" }`: `201` with the list, `picked` being the one just added. `400` code `email`: not one address, or already 5. `DELETE addresses/<id>/`: the list without it. An added address is only for replies: it is never the login's email and nothing is sent to it.
+- Open to a school whose plan has ended.
+
+:::::
+
 :::::{dropdown} `GET|POST /api/auth/setup/` — claim a new installation
 ```json5
 // GET
