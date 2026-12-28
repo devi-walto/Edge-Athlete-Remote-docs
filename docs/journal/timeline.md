@@ -183,6 +183,7 @@ From v0.13.0 on, a version's middle number is its spec's number.
 | v0.20.3 | Dec 26 | Faster after an update, one menu for each coach, a code to change your own password |
 | v0.20.4 | Dec 27 | The help buddy: ask for a feature or report a problem from any page (PR #60) |
 | v0.20.5 | Dec 28 | What's new after an update, and staying signed in: an old or closed page no longer signs you out |
+| v0.21.0 | Dec 29 | What the server and each school use, what that would cost on AWS, and when one server stops being enough (`eactl` only, no screens) |
 
 A tagged version reaches the schools once `main` does ({doc}`core/remote/releases`).
 

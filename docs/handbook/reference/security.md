@@ -258,3 +258,35 @@ Every school has a space of its own on the server (a Kubernetes namespace). Each
 - **Who has it.** `eactl new` turns it on for a new school. Every `eactl update` turns it on for a school that lacks it, and a release is the same update, so a school gets it with the first release that has this. Nothing restarts for it. A held school gets it from the same release, though its release doesn't move; `eactl suspend` turns it on too.
 - **The release robot, the login that moves schools to a new release, can't take it off.** `k8s/cluster/school-namespaces.yaml` is a rule the server checks on every change it makes to a namespace: only a school's; only its release, held and status labels; and the limit may be turned on, never off or loosened. **`eactl apply-cluster` puts this rule on**; `eactl check` says when it is missing.
 - **Proof.** `scripts/remote/tests/pod-limit.sh` makes a school with the release before, on a throwaway cluster, then updates it with the robot's real login, goes back and forward, suspends and reactivates it, and tries what the limit and the rule are there to stop.
+
+## The usage recorder (spec 21)
+
+The recorder is two scheduled jobs that write down what the server and each school used (`eactl apply-usage`; files in `k8s/usage/`). It runs from the schools' own app image with **settings and a login of its own** (`basestation_config/usage_settings.py`, the Postgres login `ea_usage`), never a school's. Everything it may do is a read.
+
+### What it can reach in the cluster
+
+| It can | It can't |
+|---|---|
+| **List** namespaces (to find the schools), nodes (their size and address), and metrics-server's CPU and memory figures | Change anything: every verb it has is a read |
+| Read the kubelet's own figures through **`nodes/stats`** (disk use) | Use **`nodes/proxy`**, which could reach into pods. The kubelet's pod list and run paths answered it 403 when tried |
+| | Read a **Secret**, a pod's contents, or run anything in a pod (`exec`) |
+
+### What it can reach in Postgres
+
+- **Its own database**, `ea_usage`, where it keeps its five-minute samples and its daily rows.
+- **In a school's database, one table**: the school's day counts (`event_handler_usageday`, numbers only: athletes, sessions, sets, reps, coaches). It can open the database only to read that table. It **can't read a row of any other table** of a school: the school's database grants it nothing else. Like any login that can open a Postgres database, it can see the database's table names and their approximate sizes (Postgres's own catalogue: about how many rows, how many bytes), never what is in them. The school writes its own counts, so one counting rule lives in the school's code and nothing but those five numbers a day leaves it. A school's grant to it comes from the school's own migration, from `eactl new` and from `eactl restore` (a restore makes the database anew).
+- **No school's login can open `ea_usage`.**
+- **Reports only read.** `eactl load` works in a pod of its own, for that one report: signed in as the recorder with every transaction read-only (Postgres refuses it a write), holding no key to the cluster, gone when the report is printed.
+- A server's "database size" is given only for databases the recorder may open (the schools' and its own). A bigger right (`pg_read_all_stats`) would let it read other sessions' queries, so it isn't given.
+
+### What it reads over the network (traffic and doors)
+
+- **A door counter inside each school's broker container** (`k8s/app/base/door-count.sh`, started in the background by the broker's container and started again if it stops). Not a container of its own: a failing container takes the whole pod out of "ready" and the broker's address with it (checked on k3s 1.36), while this can fail without touching the broker (checked by `usage-in-cluster.sh`). It counts only: every 5 seconds it reads the kernel's table of connections and counts how many are open at the programs, screens and sensors doors, and it keeps the last 5 minutes' peak. **It reads no message.** It answers those numbers on port **9180**, inside the cluster, to anyone who asks (it holds nothing else). It runs as the broker's own user, not root (switched to with `su` by the container's start-up line). It uses the broker's own image, so nothing new is downloaded. It arrived with v0.21.0.
+- **Traefik's metrics Service** (`traefik-metrics`, in `kube-system`): Traefik's own byte counters, as a name the recorder can ask inside the cluster. Numbers only. It is a ClusterIP Service with no ingress, so nothing outside the cluster reaches it. Inside the cluster, any pod can read it today (every school's namespace name and its traffic), as any pod can reach the door counters on 9180: both belong with the roadmap's NetworkPolicy item (spec 15c finding 5).
+- **No new cluster right.** Traffic and doors come over the network. The broker pod's network figures come from `nodes/stats`, which the recorder already had.
+
+**Not closed here: the cluster's network.** Like every pod today, the recorder's pod could reach any school's broker programs door (1883, anonymous) and the shared Postgres's port over the network; no NetworkPolicy keeps schools apart yet. That is the roadmap's NetworkPolicy item (spec 15c finding 5), not part of spec 21. The rights above are what it is *given*.
+
+**Not measured:** the broker's disk. A read-only recorder can't measure it without reaching school files, so the report says "not measured".
+
+**Proof:** `scripts/remote/tests/usage-in-cluster.sh` starts a throwaway k3s in Docker, applies the real files and checks, as the recorder's login, what it may and may not do in the cluster and in Postgres, including loading a copy where its login does not exist. It isn't in CI, and it has not been run against a real server. The recorder's own tests run in CI. Decision record 023 has each call and why.

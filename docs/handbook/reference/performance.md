@@ -23,7 +23,7 @@ On a remote server each school gets its own set of small programs (pods), and ev
 | **readiness** container | In the same pod. Tells Kubernetes the school is up by checking the web port accepts connections and Postgres answers. It runs outside the web workers, so a busy school isn't taken out of service by its own health check. 12 misses in a row (about 3 minutes) before the pod leaves service | 1 per school |
 | **listener** | Hears each sensor's heartbeat on the broker and keeps what's known about it up to date. Reps go straight from the broker to the rack's screen, which saves them | 1 per school |
 | **publisher** | Sends "the room changed" to screens, and runs the daily clean-up | 1 per school |
-| **broker** | Mosquitto: the screens door, the sensors door, the programs door | 1 per school |
+| **broker** | Mosquitto: the screens door, the sensors door, the programs door. A small **door counter** runs inside its container (spec 21): connection counts only, for the usage recorder | 1 per school |
 | **Postgres** | One database and login per school, in one shared server | 1 for the whole server |
 
 **What that means in plain words:** a school works on up to 12 requests at a time, and they share three workers. So a slow route doesn't just make its own screen wait: it slows everyone beside it. That is why the budgets below care about the routes every screen calls every few seconds, and why the screens must never pile on when the server is slow.

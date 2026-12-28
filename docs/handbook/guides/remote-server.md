@@ -375,6 +375,37 @@ eactl setup-code "Demo U"
 Then the real school the same way, without `--canary`. See "Add a school" above.
 ::::
 
+::::{dropdown} Recording the server's use (spec 21)
+The **usage recorder** writes down what the server and each school use, so the size of server and the cost per school come from real history. History can't be collected later, so start it early. It is read-only, with its own database (`ea_usage`) and login. What it may and may not reach: {doc}`../reference/security`.
+
+**Not run against a real server yet.** Both steps are **yours to do**.
+
+1. **You: start it,** once the server and `eactl` are at v0.21.0 or later:
+
+   ```bash
+   eactl apply-usage
+   ```
+
+   It makes the recorder's login and database, lets it read each school's day counts (and nothing else of a school), applies its two jobs (a sample every 5 minutes, a roll-up each night at 10:30 UTC, after the schools' own daily count) and runs one roll-up at once. Safe to run again. The recorder stays at the release it was applied from: a new release doesn't move it, and only one whose notes say so needs `eactl apply-usage` again.
+2. **You: read it.** For the whole server, or one school (`--days N` for a different stretch, `--json` for JSON):
+
+   ```bash
+   eactl load --server
+   eactl load "Lincoln HS" --days 30
+   ```
+
+   Busy-hour and average CPU and memory, database sizes, the server's disk and each school's counts. A figure that couldn't be measured says so: **the broker's disk is not measured.** A night missed while the server was off is caught up the next night; samples missed meanwhile are simply missing, and each day says how many it rests on.
+3. **You: read the month,** and what it means, when the month is over:
+
+   ```bash
+   eactl load --month 2027-01              # what was used, and the cost per athlete, set and school
+   eactl load --month 2027-01 --estimate   # what that would cost on AWS
+   eactl load --month 2027-01 --forecast   # when this server stops being enough
+   ```
+
+   Optional lines in `eactl.env` (the Dell's watts, your price per kWh, the growth you expect, the AWS region): {doc}`../reference/eactl`.
+::::
+
 ::::{dropdown} 8. Automatic deploys (the runner)
 So a version tag deploys itself. Once per server.
 

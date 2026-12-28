@@ -23,6 +23,34 @@ For the step-by-step version, see {doc}`../guides/remote-server`.
 | `eactl apply-cluster` | Puts the server-wide add-ons on (`k8s/cluster`: cert-manager, Let's Encrypt issuers, the one wildcard certificate, Traefik settings, the one request-body limit every school's API uses, the limits on live connections, the hairpin DNS rule, the address updater, the holding page, the deploy login). **Shows a preview first** | yes, server-wide |
 | `eactl apply-db` | Puts the shared Postgres on (`k8s/db`). Applied on its own, with its own preview, because if it goes wrong every school is affected | yes, every school |
 
+## The server's use (once per server)
+
+What the server and each school used, kept so the size of server and the cost per school can be worked out from real history (spec 21). History can't be collected later, so the recorder is started early. Set up in {doc}`../guides/remote-server` ("Recording the server's use"); its rights are in {doc}`security`.
+
+| Command | What it does | Changes anything? |
+|---|---|---|
+| `eactl apply-usage` | Starts the recorder, or brings it to this release. Runs from the schools' own app image. Needs metrics-server answering (k3s has it unless it was turned off). Makes the recorder's own Postgres login and database (`ea_usage`) and its settings, lets it read each school's day counts (and nothing else of a school), applies its two scheduled jobs (a sample every 5 minutes, a roll-up nightly) and runs one night's roll-up at once. Safe to run again. New releases don't move it; run it again when a release's notes say so | yes, server-wide |
+| `eactl load "Name"` | One school's last 30 days: busy-hour and average CPU and memory (the busy hour is the day's highest average over any 60 minutes in a row; `-` when too many samples are missing), its database size, its traffic (web out and broker out, kept apart) and the busiest moment's screens and sensors, and its day counts. A `-` means not measured. `--days N` (1 to 3660) a different stretch · `--json` the same as JSON. Worked out in a short-lived pod that may read the recorder's database and never write it. Refuses if nothing is being recorded yet | no |
+| `eactl load --server` | The same for the whole server, with its disk. A figure that couldn't be measured shows as `-`, never a guess (the broker's disk is not measured) | no |
+| `eactl load --month 2026-11` | One month's page for the server and every school: busy hour and quiet level, days that stood out, database size and growth, traffic, the busiest connections (the server's line says how many schools those busiest moments cover, at the sample where the peak happened and at worst on any day), and **cost per unit** (per school at rest, per active athlete in the busiest hour, per set, per athlete-day, and the server besides its schools), each saying how many school-months it rests on ("one month is a guess" when it is only one). Not combined with a school or `--server`. `--json` the same as JSON | no |
+| `eactl load --month 2026-11 --estimate` | What that month would have cost on AWS, beside the Dell's electricity: the smallest instance that fits the busy hour plus headroom, its disk, the backups' storage (estimated from database size, not measured), and the traffic out. **Downloads AWS's public price list** (about 280 MB, each time; nothing about the school or the business is sent) and says which region and publication dates its prices come from. Says how many of the month's days were recorded and marks the total "partial month" when not all were; says plainly when no instance fits or a line wasn't measured. A price list that can't be read fully gives no estimate | no |
+| `eactl load --month 2026-11 --forecast [--estimate-prices]` | When the Dell would have run out of CPU, memory, disk or database connections, looking back over the recorded months, and when it will, two ways side by side in one table: the **trend** of the months so far and **growth** (new schools and athletes a month at the cost per unit), each with its month and range (earliest–latest). Names the limit crossed first, what each figure rests on (months with readings, or the cost per unit), and any limit that **couldn't be forecast** (not measured, or a trend that needs two months), which is never treated as safe. Shows what doubling the growth changes: the largest move among the limits dated both times, and any limit newly within 3 years (with "at least N months" when that is the biggest move). Comparisons are exact: an exact fit is not a crossing. **Route 1, plain:** no prices are fetched. **Route 2, `--estimate-prices`:** also downloads AWS's public price list (as `--estimate` does, in the region and families below) and names the instance each past month needed. That instance **sizes CPU and memory only**; disk and database connections aren't part of it. Not combined with `--estimate` | no |
+
+**Settings for `--estimate` and `--forecast`** are optional lines in `eactl.env` (a wrong value is refused with a plain message before anything runs):
+
+| Setting | What it means |
+|---|---|
+| `USAGE_AWS_REGION` | The AWS region the estimate (and the forecast's `--estimate-prices`) is priced in; default `us-east-2` |
+| `USAGE_AWS_FAMILIES` | The instance families the estimate (and `--estimate-prices`) may pick from (a comma list); default `t3,m7i,c7i,r7i` |
+| `USAGE_HEADROOM` | Percent added on top of what was measured, for both the estimate and the forecast; default 30 |
+| `USAGE_DELL_WATTS` | The Dell's power draw in watts, for its electricity line |
+| `USAGE_KWH_PRICE` | The price of one kilowatt-hour; with the watts it gives the Dell's electricity cost. Without both, that line says "not set" |
+| `USAGE_GROWTH_SCHOOLS` | New schools a month, for the forecast's growth; default 1 |
+| `USAGE_GROWTH_ATHLETES` | Athletes each new school has on its busiest day, for the forecast; default 30 |
+| `USAGE_TIME_ZONE` | The time zone that decides where a recorded day starts and ends (read when the recorder is applied) |
+
+`eactl load` is not `eactl usage`: `eactl usage` is the schools' trial and plan summary (below); `eactl load` is how much of the server they used.
+
 ## Schools
 
 | Command | What it does | Changes anything? |

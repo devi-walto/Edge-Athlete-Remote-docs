@@ -2000,6 +2000,39 @@ the only reader and writer.
 
 :::::
 
+### `UsageDay`
+
+One finished school day, as five counts and nothing else (spec 21 Phase 0). WHY THIS EXISTS: Devin's server wants to know how much each school is used (to size the machine and the price) without ever reading a school's data. So each school writes down its own day as numbers, and the server's usage collector reads this ONE table through a login that is granted this table and nothing else in the database (the grant is in the migration; it does nothing where that login doesn't exist). Counts only: no names, no ids, nothing that points at a person or a session. - `athletes`: distinct athletes with a logged set that ended that day. - `sessions`: real (not simulated) training sessions that started that day. - `sets` and `reps`: logged sets that ended that day, and their reps added up. - `coaches`: active coach logins when the row was written. Only known for the day the job writes as "yesterday" on a normal run; empty on a back-filled day, since it can't be known later and is never guessed. Days are the school's own (its time zone). services/usage_days.py is the only reader and writer; `record_usage` writes the rows.
+
+:::::{dropdown} Schema and decisions
+
+<!-- schema:UsageDay:start -->
+| Column | Type | Notes |
+|---|---|---|
+| `day` | date | **unique** |
+| `athletes` | whole number ≥ 0 | — |
+| `sessions` | whole number ≥ 0 | — |
+| `sets` | whole number ≥ 0 | — |
+| `reps` | whole number ≥ 0 | — |
+| `coaches` | whole number ≥ 0 | optional |
+| `recorded_at` | date + time | set on create |
+
+**Table rules**
+
+- `ordering = ['-day']`
+<!-- schema:UsageDay:end -->
+
+**Why it exists.** The server's operator needs to size machines and prices from real use,
+without any way to read a school's athletes. A school writes five counts per day here; the
+server's usage collector reads this one table and nothing else (spec 21).
+
+**Decisions.** **Counts only, no ids.** The row is checked by a test to hold exactly these
+columns. **Coaches is empty on a back-filled day** rather than guessed. A day is written
+once and never rewritten. The export file includes it for the record but never imports it,
+like the other usage tables.
+
+:::::
+
 ### `MonthlyUsage`
 
 One month of school usage, frozen once and never rewritten (spec 13 Phase 3). A week belongs to the month containing its Monday. `month_start` is that calendar month's first day and the unique identity; the snapshot records the actual Monday-to- Sunday range, which can cross the calendar month's end. Besides the screen's weekly, group, total, sensor and rack figures, private daily totals let year summaries split exactly at August 1 and January 1 without recomputing frozen history from live sets.
@@ -2498,3 +2531,34 @@ limits don't need. The day is the school's own day, from its subscription's time
 :::::
 
 <!-- SCHEMA SECTION END -->
+
+## The usage recorder (its own database)
+
+**Not a school's tables.** These live in **`ea_usage`**, a database of its own in the shared Postgres, written only by the usage recorder (spec 21, `django/server_usage/models.py`) and read by `eactl load`, read-only. A school's app never loads them. Each school's own day counts come from `UsageDay` (above), the one table of a school the recorder may read. These tables are written by hand. A figure that couldn't be measured is empty (`NULL`), never a guess.
+
+:::::{dropdown} The recorder's tables
+
+| Table | One row is | The main things in it |
+|---|---|---|
+| `Sample` | One reading of one school, or of the whole server, every 5 minutes | When (rounded down to the minute), the school's short name (empty: the whole server), CPU in millicores, memory in bytes. One per time and school. **Thinned after 90 days** |
+| `Daily` | One day for one school, or for the whole server. **Kept for good** | The day, the school's short name (empty: the server), how many samples it rests on (288 is a full day), CPU and memory busy hour (the highest average over any 60 minutes in a row; empty when no hour has at least 9 of its 12 samples) and average, database size, broker disk (**not measured: always empty**), the server's disk used and total, its cores and memory, the school's five counts for the day (athletes, sessions, sets, reps, coaches), whether those counts were read ("read", "not yet", "unreadable") and a note |
+
+**Traffic and doors (spec 21 Phase 1).** All of these are empty when not measured.
+
+- **A `Sample` also holds**, per school and for the whole server: the bytes the web side counted in and out since the last sample, and the same for the school's broker pod, plus the raw running totals those are worked out from (and the broker pod's id, so a restarted pod is told from a counter that merely went up). It also holds how many were connected at the programs, screens and sensors doors, and at all three together (`connections`): the highest in the 5 minutes since the last sample, from the door counter beside the broker. The web counters also keep Traefik's start time, so a restarted Traefik is told from a counter that merely went up (its bytes since the restart are counted; bytes before it that were never sampled are lost, not guessed). A school with more than one broker pod at that moment has empty broker figures. On the **server's** row the door figures add each school's busiest moment, so they are an **upper bound** (different schools' busiest moments may not coincide), `doors_answered` says how many schools gave a **complete** reading that sample (all three doors and "all" each a whole number). The server's **combined** peak (`connections`) adds **only complete readings**, so "N of M answered" describes exactly what was added; the per-door sums (screens, sensors, programs) add every valid door, partial readings too, so a per-door maximum can come from a different sample than the combined peak and the school count belongs to the combined peak and `doors_expected` how many schools were asked. The web side also keeps each Traefik series' own running totals (`web_series`: service, status code, method and protocol), and the bytes since the last sample are worked out series by series: a series that disappears counts nothing, a new one counts its whole value, so a vanishing series can't be mistaken for a counter that fell (an older row without series falls back to the sums).
+- **A `Daily` also holds**: the day's web bytes in and out, the day's broker bytes in and out, how many samples that traffic rests on, the most connected at each door, and the most connected at all three doors together in one sample (the busiest moment), and on the server's row how many schools answered completely, of how many were asked, **at the sample where the day's peak happened** (`peak_doors_answered`, `peak_doors_expected`; tied samples take the one with the fewest answered). The month page picks the actual peak day first and takes that day's own coverage; a peak day recorded before coverage was kept shows "unknown", never another day's, plus the day's worst (`doors_answered_min`, `doors_expected_max`). The report says "the busiest moments of N of M schools that answered at that sample, added together (an upper bound for those schools)" and separately "on the day, at worst N of M answered".
+- **Web and broker traffic are kept apart on purpose.** *Web* is pages and the API, counted by Traefik; Traefik counts **no** websocket bytes (measured: a websocket that echoed 1 MB showed 0), so live updates aren't in it. *Broker* is the broker pod's network, which does include live updates, but also the broker's traffic with the school's own programs inside the server. So the broker figure is an **upper bound** for live updates sent out. The report never adds the two into one figure without saying so.
+- **The 15-minute rule.** Bytes since the last sample are counted only when the previous reading is within 15 minutes (15 minutes older counts). After a longer gap (the server or the recorder was off) those bytes are dropped, not put on the day the recorder came back, because they would land on the wrong day. A day's row says how many samples its traffic rests on.
+- **Postgres connections are an approximate count, which may run high.** The recorder counts `pg_stat_activity` rows that have both a database (`datid`) and a login (`usesysid`): sessions of a login in a database. Postgres's own background processes (the checkpointer, the autovacuum launcher and so on) have neither and don't use `max_connections`, so counting them would overstate how close the server is to its limit. `backend_type = 'client backend'` can't be used: from Postgres 15 a login that isn't a superuser sees `backend_type` (and nearly every other column) as empty for *other* roles' sessions, so it would count only the recorder's own.
+- **The connection count may include background workers.** The recorder's login can't tell a parallel query worker (or another background worker connected to a database) from a client session (for other logins only the process id, login, database and application name are visible). So a single reading can be high, and because how many of those run can change from month to month, a trend's date can move either way; the recorder does not correct the count. It also reads the server's `max_parallel_workers` setting beside it (`db_parallel_max` on the server's `Sample` and, as the day's latest reading, its `Daily` row), reported as the recorder's session reads it. It is a setting, not a bound on the workers in the count. The month page and the forecast say so in words.
+- **Peaks are per door.** The day's peak for each door is the highest of that day's samples; the busiest moment is the highest combined reading the door counter reports for a sample (the three doors counted at the same moment), not the sum of three separate peaks.
+- **Which day owns the bytes.** An interval's bytes belong to the day of the sample that *ends* it: a burst just before midnight, counted by the 00:00 sample, goes to the new day.
+- **Which Traefik series belong to a school.** Only a series named `<namespace>-<service>-<port>@kubernetes`, where the namespace is exactly a school's and the service is one of the school's own (django, react, mosquitto); anything else counts only toward the server's total. A stalled door counter can't cost a sample: CPU, memory and traffic are saved first, and the doors are asked afterwards within one 60-second budget for all schools together. Each door read is a plain socket read that stops at its deadline whatever the other end does (at most 4096 bytes accepted, at most 8 readers at once, run as daemon threads so a stuck one can't hold the command open). Traefik's metrics text is read up to 50 MB; a longer one is refused (the web columns stay empty that run) rather than read cut off.
+
+**Two kinds of day.** A `Daily` row's day is a day in the server's time zone (Chicago); the counts copied into it are from the school's own `UsageDay`, whose day is the school's own time zone. For a school in another US zone the two are a few hours apart: the counts and the CPU figures of a row cover nearly, not exactly, the same hours.
+
+**Why it exists.** The busiest hour decides what size of server the schools need, and history can't be collected afterwards. Nothing in it holds a name or a person: a school is its short name and its counts are five numbers a day.
+
+**Decisions.** The school writes its own counts and the recorder may read only that table, so nothing else of a school is readable or countable by it (record 023 #1).
+
+:::::
