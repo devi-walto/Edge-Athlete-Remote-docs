@@ -2285,6 +2285,28 @@ The picture of the page that came with a problem report (spec 20.4): a JPEG the 
 
 :::::
 
+### `NewsRead`
+
+How far one login has read the news, and which new things it has opened (spec 20.5, services/whats_new.py). Kept with the login, so both hold on every device. No row: a login from before this existed, which has read and opened nothing.
+
+:::::{dropdown} Schema and decisions
+
+<!-- schema:NewsRead:start -->
+| Column | Type | Notes |
+|---|---|---|
+| `user` | one-to-one → | → `settings.AUTH_USER_MODEL`, on delete: `CASCADE`, reverse: `news_read` |
+| `version` | text | max 20, default `''` |
+| `since` | text | max 20, default `''` |
+| `opened` | JSON | default `dict` |
+| `read_at` | date + time | set on save |
+<!-- schema:NewsRead:end -->
+
+**Why it exists.** What's new opens by itself once after an update, and a white dot stays on a new thing until it is opened. Kept with the login and not on the device, both hold everywhere that person signs in.
+
+**Decisions.** One row for a login, holding a version and not a list of what was seen: news is read in order. A new login starts with the newest version read. A login from before the table has no row and has read nothing; it is told from v0.20.1 on. `since` is the version a login was made on: nothing up to it gets a white dot. `opened` holds the things opened, a handful at most, each with the version it was then, so a later change to the same thing can have a dot again.
+
+:::::
+
 ## System
 
 Plumbing, not training data.

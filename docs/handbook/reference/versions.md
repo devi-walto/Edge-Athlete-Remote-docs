@@ -106,6 +106,20 @@ that is only planned never get a version number.
 
 Earlier tags keep their original numbers.
 
+## Every version says what's new
+
+After an update, the app tells each person what changed for them. Those words are in one file,
+`django/event_handler/whats_new.toml`, written before the tag:
+
+- **Every version needs an entry**: its date and its news, or `nothing = true` when there is nothing to tell.
+  A release without one stops (`scripts/check-whats-new.py`). The check reads the file as it is at the tag, so a
+  later commit can't mend it, and no newer version goes out either: delete that tag, write the entry, and tag the next number.
+- Each piece of news says who gets it (`coach`, `administrator`, `athlete`) and where (`online`, `gym box`).
+- After an update, What's new opens by itself once, with a card for each version that person hasn't seen. A version
+  with only `small = true` pieces doesn't open it; they are read with the next one that does.
+- `dot` puts a white dot on the new thing itself, until that person has opened it. Take it out of the file once the
+  thing is no longer new.
+
 ## Pre-releases: the `-rc.N` suffix
 
 A suffix marks a version as **not the real thing yet**, and it sorts *below* the
@@ -128,6 +142,21 @@ That behaviour is correct and not specific to Read the Docs. Package managers do
 the same. If a tool seems to be ignoring your newest tag, check whether it is a
 pre-release.
 :::
+
+## Known issue: signed out soon after signing in
+
+**Fixed in `v0.20.5`.** In some earlier versions, a page that was closed or left open from an earlier
+login could sign out the person who signed in after it, on the same device, within about a minute.
+Nothing was lost and nobody got in who shouldn't have: people only had to sign in again.
+
+| Version | What can happen |
+|---|---|
+| `v0.18.2` to `v0.20.4` | Coaches, athletes and rack tablets can be signed out, on a device where a coach was signed in before. A second tab with an older login can do it too |
+| `v0.17.0` to `v0.18.1` | Milder: an athlete or a rack tablet can be signed out, in a tab where a coach signed out |
+| `v0.15.1` to `v0.16.2` | Not tested. The page code behind it is the same, so expect the milder form |
+
+**To avoid it on one of these versions:** after switching logins on a device, load the page again, and
+close any other tabs of the app. After updating to `v0.20.5`, load each open page once.
 
 ## Tagging a release
 

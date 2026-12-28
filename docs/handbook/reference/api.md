@@ -907,4 +907,20 @@ What a coach sends Edge Athlete from the app, and the addresses they get replies
 <!-- routes:the-help-buddy:end -->
 
 :::::
+
+## What's new
+
+What an update changed, for the person signed in (spec 20.5).
+
+:::::{dropdown} 3 routes
+
+<!-- routes:what-s-new:start -->
+| Route | Methods | Access | What it does | Handler |
+|---|---|---|---|---|
+| `/api/whats-new/` | `GET` | coach or athlete | This login's news, how much of it is new to them, and which new things still have a white dot | `WhatsNewView` |
+| `/api/whats-new/read/` | `POST` | coach or athlete | Got it: this login has read everything up to the version its page showed | `WhatsNewReadView` |
+| `/api/whats-new/opened/` | `POST` | coach or athlete | A new thing was opened: its white dot goes, on every device of this login | `WhatsNewOpenedView` |
+<!-- routes:what-s-new:end -->
+
+:::::
 <!-- ROUTES SECTION END -->

@@ -179,6 +179,10 @@ From v0.13.0 on, a version's middle number is its spec's number.
 | v0.18.2 | Dec 26 | Security fixes, signed copies, a daily cap on wrong passwords (PR #54) |
 | v0.19.0 | Dec 26 | Export my data, loading it into an empty school, and compressed app files (PR #55) |
 | v0.20.0 | Dec 26 | Pausing a school, and its own name on its sign-in card (PR #56) |
+| v0.20.1 | Dec 26 | Devin's review changes: one menu for each athlete, choosing what to export, Your account |
+| v0.20.3 | Dec 26 | Faster after an update, one menu for each coach, a code to change your own password |
+| v0.20.4 | Dec 27 | The help buddy: ask for a feature or report a problem from any page (PR #60) |
+| v0.20.5 | Dec 28 | What's new after an update, and staying signed in: an old or closed page no longer signs you out |
 
 A tagged version reaches the schools once `main` does ({doc}`core/remote/releases`).
 

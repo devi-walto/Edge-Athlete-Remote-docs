@@ -1230,6 +1230,32 @@ blocked write returns `409` with the same `school_inactive` code, so the coach i
 
 :::::
 
+:::::{dropdown} `/api/whats-new/…` — what an update changed, for the person signed in
+```json5
+// GET /api/whats-new/
+{ "login": 12,                     // whose news this is
+  "version": "v0.20.5",            // the newest version with an entry: send it back with "read"
+  "unread": true,                  // a white dot on Dot
+  "opens": true,                   // show it by itself now; false once read, or while this person's session is live
+  "missed": 3,                     // how many of "updates", from the top, are new to them
+  "dots": ["roster/athlete-menu"], // new things on their screens they haven't opened yet: at most two on one screen
+  "updates": [{ "version": "v0.20.5", "date": "2026-12-28",  // newest first
+    "lines": [{ "title": "…", "text": "…", "administrators": false }] }] }
+// POST /api/whats-new/read/ : 204
+{ "login": 12, "version": "v0.20.5" }          // whose news the page was showing, and up to where
+// POST /api/whats-new/opened/ : 204
+{ "login": 12, "dot": "roster/athlete-menu" }  // its white dot goes, on every device
+```
+- Any coach, administrator or athlete, about their own login only (`401` signed out, `403` for a common login). Online and on a gym box.
+- Only lines written for this person's role and this kind of installation are sent; a version with none is left out. `administrators` marks one that only administrators get.
+- While a session is live, a coach gets `opens: false`, `unread: true` and no `dots`. An athlete who is in that session gets `unread: false` too.
+- `opened` says nothing about reading, and reading doesn't take a dot away. `400`: a name this server doesn't have.
+- `400` too when `login` isn't the one signed in: another tab may have signed somebody else in.
+- `read` is kept with the login, so it holds on every device, and never moves back. `400`: a version this server doesn't have.
+- Open to a school whose plan has ended.
+
+:::::
+
 :::::{dropdown} `GET|POST /api/auth/setup/` — claim a new installation
 ```json5
 // GET
